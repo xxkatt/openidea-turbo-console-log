@@ -1,0 +1,78 @@
+id = "xxkatt.turbo-console-log"
+name = "Turbo Console Log"
+version = "0.1.0"
+description = "Insert meaningful console.log statements (🚀 ~ fn ~ var: ) on the next line, and comment, uncomment, or delete them all in one click."
+authors = ["xxkatt"]
+license = "MIT"
+change-notes = "0.1.0 — initial release: insert (Alt+1), comment all, uncomment all, delete all."
+categories = ["tools"]
+engines.openidea = "^1.3"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*"]
+
+[capabilities]
+required = ["editor.read", "editor.write"]
+
+[[contributes.commands]]
+id = "insert"
+title = "Turbo Console Log: Insert Log"
+category = "Turbo Console Log"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "comment-all"
+title = "Turbo Console Log: Comment All Logs"
+category = "Turbo Console Log"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "uncomment-all"
+title = "Turbo Console Log: Uncomment All Logs"
+category = "Turbo Console Log"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "delete-all"
+title = "Turbo Console Log: Delete All Logs"
+category = "Turbo Console Log"
+when = "editorFocus"
+
+[[contributes.keymaps]]
+command = "insert"
+key = "Alt+1"
+mac = "Alt+1"
+
+[[contributes.keymaps]]
+command = "comment-all"
+key = "Alt+Shift+C"
+mac = "Alt+Shift+C"
+
+[[contributes.keymaps]]
+command = "uncomment-all"
+key = "Alt+Shift+U"
+mac = "Alt+Shift+U"
+
+[[contributes.keymaps]]
+command = "delete-all"
+key = "Alt+Shift+D"
+mac = "Alt+Shift+D"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "insert"
+submenu = "Turbo Console Log"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "comment-all"
+submenu = "Turbo Console Log"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "uncomment-all"
+submenu = "Turbo Console Log"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "delete-all"
+submenu = "Turbo Console Log"
