@@ -6,6 +6,10 @@
 # Plugin build & package outputs
 /dist/
 *.zip
+*.oiplugin
+
+# Signing keys (never commit private keys)
+*.key
 
 # macOS / Windows OS files
 .DS_Store
@@ -13,6 +17,7 @@ Thumbs.db
 
 # Editors & IDEs
 .idea/
+.openidea/
 .vscode/
 *.swp
 *.swo
