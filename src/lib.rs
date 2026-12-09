@@ -40,6 +40,7 @@ register_plugin!(TurboConsoleLog);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum InsertAnchor {
     BeforeLine(usize),
+    InlineAfterBrace { line: usize, col_byte: usize },
     AfterLine(usize),
 }
 
@@ -92,6 +93,23 @@ fn insert_logs(editor: &TextEditor) -> Result<(), Error> {
                         let target_line = (line_idx + stmts.len() - 1) as u32;
                         last_cursor_pos = Some(Position::new(target_line, utf16_len(last)));
                     }
+                }
+                InsertAnchor::InlineAfterBrace { line: line_idx, col_byte } => {
+                    let insert_byte = (col_byte + 1).min(lines[line_idx].len());
+                    let col = utf16_len(&lines[line_idx][..insert_byte]);
+                    let pos = Position::new(line_idx as u32, col);
+                    let after = &lines[line_idx][insert_byte..];
+                    let joined = stmts.join(" ");
+                    let text = if after.starts_with([' ', '\t']) {
+                        format!(" {joined}")
+                    } else {
+                        format!(" {joined} ")
+                    };
+                    edits.push(TextEdit {
+                        range: Range::new(pos, pos),
+                        text: text.clone(),
+                    });
+                    last_cursor_pos = Some(Position::new(line_idx as u32, col + utf16_len(&text)));
                 }
                 InsertAnchor::AfterLine(line_idx) => {
                     let line_len = utf16_len(lines[line_idx]);
@@ -276,7 +294,19 @@ fn resolve_placement(
     indent_unit: &str,
 ) -> (InsertAnchor, String, Option<String>) {
     // 1. Check if cursor is on a function/method parameter header line (before its opening `{`).
-    if let Some((brace_line, header_indent, fn_name)) = detect_function_param_header(lines, sel_line, sel_col) {
+    if let Some((brace_line, brace_col_byte, header_indent, fn_name)) =
+        detect_function_param_header(lines, sel_line, sel_col)
+    {
+        if has_same_line_body_after_brace(lines[brace_line], brace_col_byte) {
+            return (
+                InsertAnchor::InlineAfterBrace {
+                    line: brace_line,
+                    col_byte: brace_col_byte,
+                },
+                String::new(),
+                fn_name,
+            );
+        }
         let body_indent = child_indent(lines, brace_line, &header_indent, indent_unit);
         return (InsertAnchor::AfterLine(brace_line), body_indent, fn_name);
     }
@@ -298,7 +328,17 @@ fn resolve_placement(
     }
 
     // 5. Control-flow block headers like `if (...) {`, `for (...) {`, `catch (e) {`, `else if (...) {`.
-    if let Some(brace_line) = detect_control_block_header(lines, stmt_start) {
+    if let Some((brace_line, brace_col_byte)) = detect_control_block_header(lines, stmt_start) {
+        if has_same_line_body_after_brace(lines[brace_line], brace_col_byte) {
+            return (
+                InsertAnchor::InlineAfterBrace {
+                    line: brace_line,
+                    col_byte: brace_col_byte,
+                },
+                String::new(),
+                scope,
+            );
+        }
         let body_indent = child_indent(lines, brace_line, &stmt_indent, indent_unit);
         return (InsertAnchor::AfterLine(brace_line), body_indent, scope);
     }
@@ -308,13 +348,19 @@ fn resolve_placement(
     (InsertAnchor::AfterLine(end_line), stmt_indent, scope)
 }
 
+fn has_same_line_body_after_brace(line: &str, brace_col_byte: usize) -> bool {
+    let stripped = strip_line_strings_and_comments(line);
+    let after_idx = (brace_col_byte + 1).min(stripped.len());
+    !stripped[after_idx..].trim().is_empty()
+}
+
 /// If `sel_line` is part of a function/method signature whose `{` is on `sel_line`
-/// or a few lines below (and cursor is before that `{`), return `(brace_line, header_indent, fn_name)`.
+/// or a few lines below (and cursor is before that `{`), return `(brace_line, brace_col_byte, header_indent, fn_name)`.
 fn detect_function_param_header(
     lines: &[&str],
     sel_line: usize,
     sel_col: u32,
-) -> Option<(usize, String, Option<String>)> {
+) -> Option<(usize, usize, String, Option<String>)> {
     // Scan forward from `sel_line` up to 8 lines to find an opening `{` for a function body.
     let max_fwd = (sel_line + 8).min(lines.len().saturating_sub(1));
     let mut brace_line = None;
@@ -361,10 +407,10 @@ fn detect_function_param_header(
     let header = collect_header_text(lines, header_start, b_line, brace_col_byte);
     let fn_name = parse_function_name(&header)?;
     let header_indent = leading_whitespace(lines[header_start]).to_owned();
-    Some((b_line, header_indent, Some(fn_name)))
+    Some((b_line, brace_col_byte, header_indent, Some(fn_name)))
 }
 
-fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<usize> {
+fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usize, usize)> {
     let trimmed = lines[stmt_start].trim();
     let is_control = trimmed.starts_with("if ")
         || trimmed.starts_with("if(")
@@ -388,11 +434,11 @@ fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<usiz
     let mut parens = 0i32;
     for idx in stmt_start..=max_fwd {
         let stripped = strip_line_strings_and_comments(lines[idx]);
-        for ch in stripped.chars() {
+        for (byte_idx, ch) in stripped.char_indices() {
             match ch {
                 '(' => parens += 1,
                 ')' => parens -= 1,
-                '{' if parens <= 0 => return Some(idx),
+                '{' if parens <= 0 => return Some((idx, byte_idx)),
                 ';' if parens <= 0 => return None,
                 _ => {}
             }
@@ -793,28 +839,544 @@ fn find_body_open_brace(stripped: &str) -> Option<usize> {
 // Batch commands: comment-all, uncomment-all, delete-all
 // ---------------------------------------------------------------------------
 
-enum LogLineState {
-    Active { indent_bytes: usize },
-    Commented { slash_start_bytes: usize, slash_end_bytes: usize },
+enum LogLineMatch {
+    /// Standalone `console.log("🚀 ~ ...");` (only optional same-line comments after it).
+    ActiveStandalone { indent_bytes: usize },
+    /// `console.log("🚀 ~ ..."); <more code>` at line start, with trailing executable code.
+    ActivePrefixWithTrailing {
+        stmt_start: usize,
+        stmt_end: usize,
+        delete_end: usize,
+    },
+    /// Standalone `// console.log("🚀 ~ ...");` (no trailing commented-out code).
+    CommentedLineStandalone {
+        slash_start_bytes: usize,
+        slash_end_bytes: usize,
+    },
+    /// Standalone `/* console.log("🚀 ~ ..."); */` (only optional same-line comments after it).
+    BlockCommentedStandalone {
+        comment_start: usize,
+        comment_end: usize,
+        inner_start: usize,
+        inner_end: usize,
+    },
+    /// Inline `/* console.log("🚀 ~ ..."); */ <more code>` with trailing code on the same line.
+    BlockCommentedPrefixWithTrailing {
+        comment_start: usize,
+        comment_end: usize,
+        inner_start: usize,
+        inner_end: usize,
+        delete_end: usize,
+    },
 }
 
-fn classify_turbo_log_line(line: &str) -> Option<LogLineState> {
-    let indent_bytes = line.len() - line.trim_start().len();
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LexContext {
+    Template,
+    TemplateExpr { brace_depth: usize },
+}
+
+#[derive(Clone, Debug)]
+struct JsLexState {
+    stack: Vec<LexContext>,
+    in_block_comment: bool,
+    continued_quote: Option<u8>,
+    can_start_regex: bool,
+}
+
+impl Default for JsLexState {
+    fn default() -> Self {
+        Self {
+            stack: Vec::new(),
+            in_block_comment: false,
+            continued_quote: None,
+            can_start_regex: true,
+        }
+    }
+}
+
+impl JsLexState {
+    fn is_code_start(&self) -> bool {
+        !self.in_block_comment
+            && self.continued_quote.is_none()
+            && !matches!(self.stack.last(), Some(LexContext::Template))
+    }
+
+    fn advance_line(&mut self, line: &str) {
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        let mut quote = self.continued_quote.take();
+
+        while i < bytes.len() {
+            if self.in_block_comment {
+                if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    self.in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+
+            if let Some(q) = quote {
+                if bytes[i] == b'\\' {
+                    if i + 1 < bytes.len() {
+                        i += 2;
+                    } else {
+                        self.continued_quote = Some(q);
+                        break;
+                    }
+                    continue;
+                }
+                if bytes[i] == q {
+                    quote = None;
+                    self.can_start_regex = false;
+                }
+                i += 1;
+                continue;
+            }
+
+            if matches!(self.stack.last(), Some(LexContext::Template)) {
+                if bytes[i] == b'\\' {
+                    i += if i + 1 < bytes.len() { 2 } else { 1 };
+                    continue;
+                }
+                if bytes[i] == b'`' {
+                    self.stack.pop();
+                    self.can_start_regex = false;
+                    i += 1;
+                    continue;
+                }
+                if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    self.stack.push(LexContext::TemplateExpr { brace_depth: 0 });
+                    self.can_start_regex = true;
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+
+            let b = bytes[i];
+            match b {
+                b' ' | b'\t' | b'\r' => {
+                    i += 1;
+                }
+                b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                    break;
+                }
+                b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                    self.in_block_comment = true;
+                    i += 2;
+                }
+                b'/' => {
+                    if self.can_start_regex {
+                        if let Some(end) = scan_regex_literal_end(bytes, i) {
+                            i = end;
+                            self.can_start_regex = false;
+                            continue;
+                        }
+                    }
+                    self.can_start_regex = true;
+                    i += 1;
+                }
+                b'\'' | b'"' => {
+                    quote = Some(b);
+                    i += 1;
+                }
+                b'`' => {
+                    self.stack.push(LexContext::Template);
+                    i += 1;
+                }
+                b'{' => {
+                    if let Some(LexContext::TemplateExpr { brace_depth }) = self.stack.last_mut() {
+                        *brace_depth += 1;
+                    }
+                    self.can_start_regex = true;
+                    i += 1;
+                }
+                b'}' => {
+                    if let Some(LexContext::TemplateExpr { brace_depth }) = self.stack.last_mut() {
+                        if *brace_depth == 0 {
+                            self.stack.pop();
+                        } else {
+                            *brace_depth -= 1;
+                            self.can_start_regex = true;
+                        }
+                    } else {
+                        self.can_start_regex = true;
+                    }
+                    i += 1;
+                }
+                b')' | b']' => {
+                    self.can_start_regex = false;
+                    i += 1;
+                }
+                b'(' | b'[' | b',' | b';' | b':' | b'=' | b'!' | b'?' | b'&' | b'|' | b'^'
+                | b'~' | b'+' | b'-' | b'*' | b'%' | b'<' | b'>' => {
+                    self.can_start_regex = true;
+                    i += 1;
+                }
+                b if b.is_ascii_digit() => {
+                    while i < bytes.len()
+                        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                    self.can_start_regex = false;
+                }
+                b if b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80 => {
+                    let start = i;
+                    while i < bytes.len()
+                        && (bytes[i].is_ascii_alphanumeric()
+                            || bytes[i] == b'_'
+                            || bytes[i] == b'$'
+                            || bytes[i] >= 0x80)
+                    {
+                        i += 1;
+                    }
+                    let ident = &line[start..i];
+                    self.can_start_regex = matches!(
+                        ident,
+                        "return"
+                            | "throw"
+                            | "case"
+                            | "in"
+                            | "of"
+                            | "typeof"
+                            | "void"
+                            | "delete"
+                            | "new"
+                            | "yield"
+                            | "await"
+                            | "else"
+                            | "do"
+                            | "instanceof"
+                    );
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+fn scan_regex_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut in_class = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                if i + 1 < bytes.len() {
+                    i += 2;
+                } else {
+                    return None;
+                }
+            }
+            b'[' => {
+                in_class = true;
+                i += 1;
+            }
+            b']' => {
+                in_class = false;
+                i += 1;
+            }
+            b'/' if !in_class => {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                return Some(i);
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn is_vue_root_tag(trimmed: &str, tag: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix('<').and_then(|s| s.strip_prefix(tag)) else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with([' ', '\t', '>', '/'])
+}
+
+fn is_vue_sfc(editor: &TextEditor, lines: &[&str]) -> bool {
+    if editor.language().eq_ignore_ascii_case("vue") || editor.path().ends_with(".vue") {
+        return true;
+    }
+    lines.iter().find(|l| !l.trim().is_empty()).is_some_and(|first| {
+        let t = first.trim_start();
+        is_vue_root_tag(t, "template") || is_vue_root_tag(t, "script") || is_vue_root_tag(t, "style")
+    })
+}
+
+fn is_closing_script_tag(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix("</script") else {
+        return false;
+    };
+    rest.starts_with(['>', ' ', '\t'])
+}
+
+/// Returns a per-line mask where `true` means the line begins in executable JS/TS code
+/// (outside multiline strings, template literals, block comments, and non-`<script>` Vue blocks).
+fn compute_code_line_mask(editor: &TextEditor, lines: &[&str]) -> Vec<bool> {
+    let vue_sfc = is_vue_sfc(editor, lines);
+    let mut in_script = !vue_sfc;
+    let mut in_script_open_tag = false;
+    let mut lex = JsLexState::default();
+    let mut mask = Vec::with_capacity(lines.len());
+
+    for line in lines {
+        if vue_sfc && !in_script {
+            mask.push(false);
+            let t = line.trim();
+            if in_script_open_tag {
+                if let Some(gt) = t.find('>') {
+                    in_script_open_tag = false;
+                    let before_gt = t[..gt].trim_end();
+                    if !before_gt.ends_with('/') && !t[gt + 1..].contains("</script>") {
+                        in_script = true;
+                        lex = JsLexState::default();
+                    }
+                }
+            } else if is_vue_root_tag(t, "script") {
+                if let Some(gt) = t.find('>') {
+                    let before_gt = t[..gt].trim_end();
+                    if !before_gt.ends_with('/') && !t[gt + 1..].contains("</script>") {
+                        in_script = true;
+                        lex = JsLexState::default();
+                    }
+                } else {
+                    in_script_open_tag = true;
+                }
+            }
+            continue;
+        }
+
+        if vue_sfc && lex.is_code_start() && is_closing_script_tag(line.trim_start()) {
+            in_script = false;
+            lex = JsLexState::default();
+            mask.push(false);
+            continue;
+        }
+
+        mask.push(lex.is_code_start());
+        lex.advance_line(line);
+    }
+
+    mask
+}
+
+/// Parses a single-line `console.log("🚀 ~ ...", ...)` statement starting at `call_start`.
+/// Returns `Some((stmt_end_byte, has_semicolon))` only if the call closes on this line.
+fn find_turbo_log_stmt_end(line: &str, call_start: usize) -> Option<(usize, bool)> {
+    let rest = line.get(call_start..)?.strip_prefix("console.log(")?;
+    let arg_trimmed = rest.trim_start();
+    if !(arg_trimmed.starts_with("\"🚀 ~")
+        || arg_trimmed.starts_with("'🚀 ~")
+        || arg_trimmed.starts_with("`🚀 ~"))
+    {
+        return None;
+    }
+
+    let bytes = line.as_bytes();
+    let mut i = call_start + "console.log(".len();
+    let mut paren_depth = 1usize;
+    let mut quote: Option<u8> = None;
+    let mut stack: Vec<LexContext> = Vec::new();
+    let mut in_block_comment = false;
+
+    while i < bytes.len() {
+        if in_block_comment {
+            if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+
+        if let Some(q) = quote {
+            if bytes[i] == b'\\' {
+                if i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                return None;
+            }
+            if bytes[i] == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        if matches!(stack.last(), Some(LexContext::Template)) {
+            if bytes[i] == b'\\' {
+                if i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                return None;
+            }
+            if bytes[i] == b'`' {
+                stack.pop();
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                stack.push(LexContext::TemplateExpr { brace_depth: 0 });
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        match bytes[i] {
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => return None,
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                in_block_comment = true;
+                i += 2;
+            }
+            b'\'' | b'"' => {
+                quote = Some(bytes[i]);
+                i += 1;
+            }
+            b'`' => {
+                stack.push(LexContext::Template);
+                i += 1;
+            }
+            b'{' => {
+                if let Some(LexContext::TemplateExpr { brace_depth }) = stack.last_mut() {
+                    *brace_depth += 1;
+                }
+                i += 1;
+            }
+            b'}' => {
+                if let Some(LexContext::TemplateExpr { brace_depth }) = stack.last_mut() {
+                    if *brace_depth == 0 {
+                        stack.pop();
+                    } else {
+                        *brace_depth -= 1;
+                    }
+                }
+                i += 1;
+            }
+            b'(' => {
+                paren_depth += 1;
+                i += 1;
+            }
+            b')' => {
+                paren_depth -= 1;
+                if paren_depth == 0 {
+                    let close_end = i + 1;
+                    let after_ws = line[close_end..].trim_start_matches([' ', '\t']);
+                    let ws_len = line[close_end..].len() - after_ws.len();
+                    if after_ws.starts_with(';') {
+                        return Some((close_end + ws_len + 1, true));
+                    }
+                    return Some((close_end, false));
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    None
+}
+
+/// Returns `true` only if `s` contains nothing but spaces/tabs, optional complete same-line
+/// `/* ... */` comments, and/or a trailing `// ...` comment.
+fn is_only_same_line_comments_and_ws(mut s: &str) -> bool {
+    loop {
+        s = s.trim_start_matches([' ', '\t']);
+        if s.is_empty() || s.starts_with("//") {
+            return true;
+        }
+        if let Some(after_open) = s.strip_prefix("/*") {
+            let Some(close_idx) = after_open.find("*/") else {
+                return false;
+            };
+            s = &after_open[close_idx + 2..];
+            continue;
+        }
+        return false;
+    }
+}
+
+fn classify_turbo_log_line(line: &str) -> Option<LogLineMatch> {
+    let indent_bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
     let trimmed = &line[indent_bytes..];
 
-    if is_turbo_log_call(trimmed) {
-        return Some(LogLineState::Active { indent_bytes });
+    if trimmed.starts_with("console.log(") {
+        let (stmt_end, has_semicolon) = find_turbo_log_stmt_end(line, indent_bytes)?;
+        if is_only_same_line_comments_and_ws(&line[stmt_end..]) {
+            return Some(LogLineMatch::ActiveStandalone { indent_bytes });
+        }
+        if has_semicolon {
+            let ws_after =
+                line[stmt_end..].len() - line[stmt_end..].trim_start_matches([' ', '\t']).len();
+            return Some(LogLineMatch::ActivePrefixWithTrailing {
+                stmt_start: indent_bytes,
+                stmt_end,
+                delete_end: stmt_end + ws_after,
+            });
+        }
+        return None;
     }
 
     if let Some(after_slashes) = trimmed.strip_prefix("//") {
         let after_ws = after_slashes.trim_start_matches([' ', '\t']);
-        if is_turbo_log_call(after_ws) {
-            let ws_len = after_slashes.len() - after_ws.len();
-            // Remove `//` plus at most one space after it so original alignment is restored.
-            let extra_space = if after_slashes.starts_with(' ') { 1 } else { ws_len.min(1) };
-            return Some(LogLineState::Commented {
-                slash_start_bytes: indent_bytes,
-                slash_end_bytes: indent_bytes + 2 + extra_space,
+        let ws_len = after_slashes.len() - after_ws.len();
+        let call_start = indent_bytes + 2 + ws_len;
+        if let Some((stmt_end, _)) = find_turbo_log_stmt_end(line, call_start) {
+            if is_only_same_line_comments_and_ws(&line[stmt_end..]) {
+                let extra_space = if after_slashes.starts_with(' ') { 1 } else { ws_len.min(1) };
+                return Some(LogLineMatch::CommentedLineStandalone {
+                    slash_start_bytes: indent_bytes,
+                    slash_end_bytes: indent_bytes + 2 + extra_space,
+                });
+            }
+        }
+        return None;
+    }
+
+    if let Some(after_open) = trimmed.strip_prefix("/*") {
+        let rel_close = after_open.find("*/")?;
+        let comment_start = indent_bytes;
+        let comment_end = indent_bytes + 2 + rel_close + 2;
+        let interior = &after_open[..rel_close];
+        let inner_lead = interior.len() - interior.trim_start_matches([' ', '\t']).len();
+        let inner_trimmed = interior[inner_lead..].trim_end_matches([' ', '\t']);
+        let (stmt_end, has_semicolon) = find_turbo_log_stmt_end(inner_trimmed, 0)?;
+        if stmt_end != inner_trimmed.len() {
+            return None;
+        }
+        let inner_start = indent_bytes + 2 + inner_lead;
+        let inner_end = inner_start + inner_trimmed.len();
+
+        if is_only_same_line_comments_and_ws(&line[comment_end..]) {
+            return Some(LogLineMatch::BlockCommentedStandalone {
+                comment_start,
+                comment_end,
+                inner_start,
+                inner_end,
+            });
+        }
+        if has_semicolon {
+            let ws_after = line[comment_end..].len()
+                - line[comment_end..].trim_start_matches([' ', '\t']).len();
+            return Some(LogLineMatch::BlockCommentedPrefixWithTrailing {
+                comment_start,
+                comment_end,
+                inner_start,
+                inner_end,
+                delete_end: comment_end + ws_after,
             });
         }
     }
@@ -822,28 +1384,42 @@ fn classify_turbo_log_line(line: &str) -> Option<LogLineState> {
     None
 }
 
-fn is_turbo_log_call(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix("console.log(") else {
-        return false;
-    };
-    let rest = rest.trim_start();
-    rest.starts_with("\"🚀 ~") || rest.starts_with("'🚀 ~") || rest.starts_with("`🚀 ~")
-}
-
 fn comment_all_logs(editor: &TextEditor) -> Result<(), Error> {
     for _ in 0..2 {
         let doc = editor.document()?;
         let lines = split_lines(&doc.text);
+        let code_lines = compute_code_line_mask(editor, &lines);
         let mut edits = Vec::new();
 
         for (idx, line) in lines.iter().enumerate() {
-            if let Some(LogLineState::Active { indent_bytes }) = classify_turbo_log_line(line) {
-                let col = utf16_len(&line[..indent_bytes]);
-                let pos = Position::new(idx as u32, col);
-                edits.push(TextEdit {
-                    range: Range::new(pos, pos),
-                    text: "// ".to_owned(),
-                });
+            if !code_lines[idx] {
+                continue;
+            }
+            match classify_turbo_log_line(line) {
+                Some(LogLineMatch::ActiveStandalone { indent_bytes }) => {
+                    let col = utf16_len(&line[..indent_bytes]);
+                    let pos = Position::new(idx as u32, col);
+                    edits.push(TextEdit {
+                        range: Range::new(pos, pos),
+                        text: "// ".to_owned(),
+                    });
+                }
+                Some(LogLineMatch::ActivePrefixWithTrailing {
+                    stmt_start,
+                    stmt_end,
+                    ..
+                }) => {
+                    let stmt = &line[stmt_start..stmt_end];
+                    if !stmt.contains("*/") {
+                        let start = Position::new(idx as u32, utf16_len(&line[..stmt_start]));
+                        let end = Position::new(idx as u32, utf16_len(&line[..stmt_end]));
+                        edits.push(TextEdit {
+                            range: Range::new(start, end),
+                            text: format!("/* {stmt} */"),
+                        });
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -864,20 +1440,48 @@ fn uncomment_all_logs(editor: &TextEditor) -> Result<(), Error> {
     for _ in 0..2 {
         let doc = editor.document()?;
         let lines = split_lines(&doc.text);
+        let code_lines = compute_code_line_mask(editor, &lines);
         let mut edits = Vec::new();
 
         for (idx, line) in lines.iter().enumerate() {
-            if let Some(LogLineState::Commented {
-                slash_start_bytes,
-                slash_end_bytes,
-            }) = classify_turbo_log_line(line)
-            {
-                let start = Position::new(idx as u32, utf16_len(&line[..slash_start_bytes]));
-                let end = Position::new(idx as u32, utf16_len(&line[..slash_end_bytes]));
-                edits.push(TextEdit {
-                    range: Range::new(start, end),
-                    text: String::new(),
-                });
+            if !code_lines[idx] {
+                continue;
+            }
+            match classify_turbo_log_line(line) {
+                Some(LogLineMatch::CommentedLineStandalone {
+                    slash_start_bytes,
+                    slash_end_bytes,
+                }) => {
+                    let start = Position::new(idx as u32, utf16_len(&line[..slash_start_bytes]));
+                    let end = Position::new(idx as u32, utf16_len(&line[..slash_end_bytes]));
+                    edits.push(TextEdit {
+                        range: Range::new(start, end),
+                        text: String::new(),
+                    });
+                }
+                Some(
+                    LogLineMatch::BlockCommentedStandalone {
+                        comment_start,
+                        comment_end,
+                        inner_start,
+                        inner_end,
+                    }
+                    | LogLineMatch::BlockCommentedPrefixWithTrailing {
+                        comment_start,
+                        comment_end,
+                        inner_start,
+                        inner_end,
+                        ..
+                    },
+                ) => {
+                    let start = Position::new(idx as u32, utf16_len(&line[..comment_start]));
+                    let end = Position::new(idx as u32, utf16_len(&line[..comment_end]));
+                    edits.push(TextEdit {
+                        range: Range::new(start, end),
+                        text: line[inner_start..inner_end].to_owned(),
+                    });
+                }
+                _ => {}
             }
         }
 
@@ -898,22 +1502,51 @@ fn delete_all_logs(editor: &TextEditor) -> Result<(), Error> {
     for _ in 0..2 {
         let doc = editor.document()?;
         let line_spans = compute_line_byte_spans(&doc.text);
+        let lines: Vec<&str> = line_spans
+            .iter()
+            .map(|&(start, content_end, _)| &doc.text[start..content_end])
+            .collect();
+        let code_lines = compute_code_line_mask(editor, &lines);
         let mut ranges_to_delete: Vec<(usize, usize)> = Vec::new();
 
         for (idx, &(start, content_end, full_end)) in line_spans.iter().enumerate() {
+            if !code_lines[idx] {
+                continue;
+            }
             let line = &doc.text[start..content_end];
-            if classify_turbo_log_line(line).is_some() {
-                if full_end > content_end {
-                    // Has a trailing newline: delete whole line including its newline.
-                    ranges_to_delete.push((start, full_end));
-                } else if idx > 0 {
-                    // Last line without trailing newline: also delete previous line's newline.
-                    let prev_content_end = line_spans[idx - 1].1;
-                    ranges_to_delete.push((prev_content_end, content_end));
-                } else {
-                    // Only line in file.
-                    ranges_to_delete.push((start, content_end));
+            match classify_turbo_log_line(line) {
+                Some(
+                    LogLineMatch::ActiveStandalone { .. }
+                    | LogLineMatch::CommentedLineStandalone { .. }
+                    | LogLineMatch::BlockCommentedStandalone { .. },
+                ) => {
+                    if full_end > content_end {
+                        // Has a trailing newline: delete whole line including its newline.
+                        ranges_to_delete.push((start, full_end));
+                    } else if idx > 0 {
+                        // Last line without trailing newline: also delete previous line's newline.
+                        let prev_content_end = line_spans[idx - 1].1;
+                        ranges_to_delete.push((prev_content_end, content_end));
+                    } else {
+                        // Only line in file.
+                        ranges_to_delete.push((start, content_end));
+                    }
                 }
+                Some(LogLineMatch::ActivePrefixWithTrailing {
+                    stmt_start,
+                    delete_end,
+                    ..
+                }) => {
+                    ranges_to_delete.push((start + stmt_start, start + delete_end));
+                }
+                Some(LogLineMatch::BlockCommentedPrefixWithTrailing {
+                    comment_start,
+                    delete_end,
+                    ..
+                }) => {
+                    ranges_to_delete.push((start + comment_start, start + delete_end));
+                }
+                None => {}
             }
         }
 
@@ -1459,6 +2092,13 @@ export default {
         );
     }
 
+    fn run_with(path: &str, lang: &str, cmd: &str, text: &str, sels: &[(u32, u32, u32, u32)]) -> String {
+        let host = MockHost::install();
+        host.open_editor(path, lang, text, sels);
+        TurboConsoleLog.run_command(cmd, &host.invocation(), None).unwrap();
+        host.editor_text()
+    }
+
     #[test]
     fn supports_multi_cursor_and_quoted_expression() {
         let src = "\
@@ -1477,6 +2117,178 @@ function run(obj: any) {
   const b = 2;
   console.log(\"🚀 ~ run ~ b: \", b);
 }
+"
+        );
+    }
+
+    #[test]
+    fn inserts_parameter_log_inside_single_line_function_body() {
+        let src = "function f(value) { return value; }\n";
+        // Cursor inside parameter `value` (col 13)
+        let out = run("insert", src, &[(0, 13, 0, 13)]);
+        assert_eq!(
+            out,
+            "function f(value) { console.log(\"🚀 ~ f ~ value: \", value); return value; }\n"
+        );
+
+        // No space after `{` and empty body `{}`
+        let compact = "function f(value) {return value;}\n";
+        assert_eq!(
+            run("insert", compact, &[(0, 13, 0, 13)]),
+            "function f(value) { console.log(\"🚀 ~ f ~ value: \", value); return value;}\n"
+        );
+        let empty = "function f(value) {}\n";
+        assert_eq!(
+            run("insert", empty, &[(0, 13, 0, 13)]),
+            "function f(value) { console.log(\"🚀 ~ f ~ value: \", value); }\n"
+        );
+    }
+
+    #[test]
+    fn inserts_inside_single_line_arrow_and_control_block() {
+        let arrow = "const f = (value) => { return value; };\n";
+        assert_eq!(
+            run("insert", arrow, &[(0, 13, 0, 13)]),
+            "const f = (value) => { console.log(\"🚀 ~ f ~ value: \", value); return value; };\n"
+        );
+
+        let loop_src = "for (const item of items) { use(item); }\n";
+        assert_eq!(
+            run("insert", loop_src, &[(0, 13, 0, 13)]),
+            "for (const item of items) { console.log(\"🚀 ~ item: \", item); use(item); }\n"
+        );
+    }
+
+    #[test]
+    fn preserves_trailing_code_on_same_line_during_batch_edits() {
+        let src = "\
+let kept = 0;
+const value = 1;
+console.log(\"🚀 ~ value: \", value); kept += value;
+";
+        let deleted = run("delete-all", src, &[(0, 0, 0, 0)]);
+        assert_eq!(
+            deleted,
+            "\
+let kept = 0;
+const value = 1;
+kept += value;
+"
+        );
+
+        let commented = run("comment-all", src, &[(0, 0, 0, 0)]);
+        assert_eq!(
+            commented,
+            "\
+let kept = 0;
+const value = 1;
+/* console.log(\"🚀 ~ value: \", value); */ kept += value;
+"
+        );
+
+        let uncommented = run("uncomment-all", &commented, &[(0, 0, 0, 0)]);
+        assert_eq!(uncommented, src);
+
+        let deleted_after_comment = run("delete-all", &commented, &[(0, 0, 0, 0)]);
+        assert_eq!(deleted_after_comment, deleted);
+    }
+
+    #[test]
+    fn skips_chained_or_trailing_line_comment_mixed_statements() {
+        let chained = "console.log(\"🚀 ~ value: \", value) && (kept += value);\n";
+        assert_eq!(run("delete-all", chained, &[(0, 0, 0, 0)]), chained);
+        assert_eq!(run("comment-all", chained, &[(0, 0, 0, 0)]), chained);
+
+        let commented_mixed = "// console.log(\"🚀 ~ value: \", value); kept += value;\n";
+        assert_eq!(run("uncomment-all", commented_mixed, &[(0, 0, 0, 0)]), commented_mixed);
+        assert_eq!(run("delete-all", commented_mixed, &[(0, 0, 0, 0)]), commented_mixed);
+    }
+
+    #[test]
+    fn excludes_multiline_template_literal_and_block_comments_from_batch_edits() {
+        let src = "\
+const snippet = `
+console.log(\"🚀 ~ sample\", value);
+// console.log(\"🚀 ~ sample-comment\", value);
+`;
+/*
+console.log(\"🚀 ~ in-block-comment\", value);
+// console.log(\"🚀 ~ in-block-comment-2\", value);
+*/
+const re = /`/;
+console.log(\"🚀 ~ real: \", value);
+";
+        let commented = run("comment-all", src, &[(0, 0, 0, 0)]);
+        assert_eq!(
+            commented,
+            "\
+const snippet = `
+console.log(\"🚀 ~ sample\", value);
+// console.log(\"🚀 ~ sample-comment\", value);
+`;
+/*
+console.log(\"🚀 ~ in-block-comment\", value);
+// console.log(\"🚀 ~ in-block-comment-2\", value);
+*/
+const re = /`/;
+// console.log(\"🚀 ~ real: \", value);
+"
+        );
+
+        let uncommented = run("uncomment-all", &commented, &[(0, 0, 0, 0)]);
+        assert_eq!(uncommented, src);
+
+        let deleted = run("delete-all", src, &[(0, 0, 0, 0)]);
+        assert_eq!(
+            deleted,
+            "\
+const snippet = `
+console.log(\"🚀 ~ sample\", value);
+// console.log(\"🚀 ~ sample-comment\", value);
+`;
+/*
+console.log(\"🚀 ~ in-block-comment\", value);
+// console.log(\"🚀 ~ in-block-comment-2\", value);
+*/
+const re = /`/;
+"
+        );
+    }
+
+    #[test]
+    fn handles_template_interpolation_and_vue_script_regions() {
+        let vue = "\
+<template>
+  <pre>
+console.log(\"🚀 ~ in-template: \", value);
+// console.log(\"🚀 ~ in-template-2: \", value);
+  </pre>
+</template>
+<script setup lang=\"ts\">
+const value = 1;
+console.log(\"🚀 ~ value: \", value);
+const msg = `${(() => {
+  console.log(\"🚀 ~ inner: \", value);
+  return value;
+})()}`;
+</script>
+";
+        let deleted = run_with("/project/App.vue", "vue", "delete-all", vue, &[(0, 0, 0, 0)]);
+        assert_eq!(
+            deleted,
+            "\
+<template>
+  <pre>
+console.log(\"🚀 ~ in-template: \", value);
+// console.log(\"🚀 ~ in-template-2: \", value);
+  </pre>
+</template>
+<script setup lang=\"ts\">
+const value = 1;
+const msg = `${(() => {
+  return value;
+})()}`;
+</script>
 "
         );
     }
