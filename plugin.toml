@@ -1,10 +1,12 @@
 id = "xxkatt.turbo-console-log"
 name = "Turbo Console Log"
-version = "0.1.1"
+version = "0.1.2"
 description = "Insert meaningful console.log statements (🚀 ~ fn ~ var: ) on the next line, and comment, uncomment, or delete them all in one click."
 authors = ["xxkatt"]
 license = "MIT"
-change-notes = "0.1.1 — keep single-line function/block parameter logs inside body, preserve trailing code on log lines during batch edits, and respect multiline strings, block comments, and Vue script regions."
+icon = "icon.svg"
+icon-dark = "icon_dark.svg"
+change-notes = "0.1.2 — modular architecture, ConsoleLog-style shortcuts (Alt+1/Alt+2/Alt+Shift+1/Alt+Shift+2), SVG plugin icon, full single-line function/block body support, callback parameter handling, expression-arrow protection, and inline log round-trip batch cleanup."
 categories = ["tools"]
 engines.openidea = "^1.3"
 wasm = "dist/plugin.wasm"
@@ -20,6 +22,12 @@ category = "Turbo Console Log"
 when = "editorFocus"
 
 [[contributes.commands]]
+id = "delete-all"
+title = "Turbo Console Log: Delete All Logs"
+category = "Turbo Console Log"
+when = "editorFocus"
+
+[[contributes.commands]]
 id = "comment-all"
 title = "Turbo Console Log: Comment All Logs"
 category = "Turbo Console Log"
@@ -31,31 +39,25 @@ title = "Turbo Console Log: Uncomment All Logs"
 category = "Turbo Console Log"
 when = "editorFocus"
 
-[[contributes.commands]]
-id = "delete-all"
-title = "Turbo Console Log: Delete All Logs"
-category = "Turbo Console Log"
-when = "editorFocus"
-
 [[contributes.keymaps]]
 command = "insert"
 key = "Alt+1"
 mac = "Alt+1"
 
 [[contributes.keymaps]]
+command = "delete-all"
+key = "Alt+2"
+mac = "Alt+2"
+
+[[contributes.keymaps]]
 command = "comment-all"
-key = "Alt+Shift+C"
-mac = "Alt+Shift+C"
+key = "Alt+Shift+1"
+mac = "Alt+Shift+1"
 
 [[contributes.keymaps]]
 command = "uncomment-all"
-key = "Alt+Shift+U"
-mac = "Alt+Shift+U"
-
-[[contributes.keymaps]]
-command = "delete-all"
-key = "Alt+Shift+D"
-mac = "Alt+Shift+D"
+key = "Alt+Shift+2"
+mac = "Alt+Shift+2"
 
 [[contributes.menus]]
 menu = "editor.context"
@@ -64,15 +66,15 @@ submenu = "Turbo Console Log"
 
 [[contributes.menus]]
 menu = "editor.context"
+command = "delete-all"
+submenu = "Turbo Console Log"
+
+[[contributes.menus]]
+menu = "editor.context"
 command = "comment-all"
 submenu = "Turbo Console Log"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "uncomment-all"
-submenu = "Turbo Console Log"
-
-[[contributes.menus]]
-menu = "editor.context"
-command = "delete-all"
 submenu = "Turbo Console Log"

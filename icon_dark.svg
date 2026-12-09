@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg-dark" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#312E81"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="swirl-dark" x1="22" y1="32" x2="50" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="45%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#F43F5E"/>
+    </linearGradient>
+    <linearGradient id="hull-dark" x1="25" y1="36" x2="49" y2="13" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="50%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="accent-dark" x1="18" y1="44" x2="49" y2="13" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg-dark)" stroke="#6366F1" stroke-width="2"/>
+  <path d="M15 14L15.9 16.6L18.5 17.5L15.9 18.4L15 21L14.1 18.4L11.5 17.5L14.1 16.6Z" fill="#BAE6FD" opacity="0.9"/>
+  <circle cx="24" cy="12.5" r="1.3" fill="#E0E7FF" opacity="0.7"/>
+  <path d="M23.5 31.5C12 37 11 49 23 53.5C34 57.5 46 50.5 51.5 38.5C45 47.5 34 51.5 25.5 48.2C18.5 45.5 19.5 39 29.5 36.5Z" fill="url(#swirl-dark)"/>
+  <path d="M25.5 32.5C19 36.5 18.5 43.5 25 46C21.5 42.5 22.5 38.5 28.5 35.5Z" fill="#FEF9C3"/>
+  <path d="M28.5 23.5C23.5 22.5 19.5 24 17 27.5L24 29.5Z" fill="url(#accent-dark)"/>
+  <path d="M38.5 33.5C39.5 38.5 38 42.5 34.5 45L32.5 38Z" fill="url(#accent-dark)"/>
+  <path d="M49 13C42.5 13 34.5 17.5 28 24L24 30.5L31.5 38L38 34C44.5 27.5 49 19.5 49 13Z" fill="url(#hull-dark)"/>
+  <path d="M49 13C45.5 13 42.3 14.1 39.8 15.8C42.2 17.2 44.8 19.8 46.2 22.2C47.9 19.7 49 16.5 49 13Z" fill="url(#accent-dark)"/>
+  <path d="M25.5 31L31 36.5L29 38.5L23.5 33Z" fill="#475569"/>
+  <circle cx="37.5" cy="24.5" r="4.6" fill="#1E1B4B"/>
+  <circle cx="37.5" cy="24.5" r="3.2" fill="#38BDF8"/>
+  <circle cx="38.7" cy="23.3" r="1.1" fill="#E0F2FE"/>
+</svg>
