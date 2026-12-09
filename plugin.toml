@@ -1,12 +1,28 @@
 id = "xxkatt.turbo-console-log"
 name = "Turbo Console Log"
-version = "0.1.2"
-description = "Insert meaningful console.log statements (🚀 ~ fn ~ var: ) on the next line, and comment, uncomment, or delete them all in one click."
+version = "0.1.3"
+description = """一键在合适位置插入带上下文的 console.log 语句（🚀 ~ 函数名 ~ 变量名: ），并支持一键注释、取消注释和删除当前文件中的所有插件日志。
+
+默认快捷键：
+- Alt+1：插入日志（Turbo Console Log: Insert Log）
+- Alt+2：删除全部日志（Turbo Console Log: Delete All Logs）
+- Alt+Shift+1：注释全部日志（Turbo Console Log: Comment All Logs）
+- Alt+Shift+2：取消注释全部日志（Turbo Console Log: Uncomment All Logs）
+
+Windows 快捷键冲突说明：
+Windows 默认按键映射中 Alt+1 / Alt+2 已被「项目」等工具窗口占用（macOS 下一般不冲突）。如遇冲突，请前往「设置 › 按键映射」搜索 Turbo Console Log，右键对应命令手动修改为不冲突的快捷键（如 Ctrl+Alt+L、Ctrl+Alt+1 等）。"""
 authors = ["xxkatt"]
 license = "MIT"
 icon = "icon.svg"
 icon-dark = "icon_dark.svg"
-change-notes = "0.1.2 — modular architecture, ConsoleLog-style shortcuts (Alt+1/Alt+2/Alt+Shift+1/Alt+Shift+2), SVG plugin icon, full single-line function/block body support, callback parameter handling, expression-arrow protection, and inline log round-trip batch cleanup."
+change-notes = """0.1.3
+- 插件概览、简介与新功能说明全面中文化
+- 补充 Windows 下默认快捷键（Alt+1 / Alt+2）与工具窗口冲突的说明及手动改键指引
+
+0.1.2
+- 重构为模块化架构，新增浅色/深色主题 SVG 插件图标
+- 默认快捷键调整为 ConsoleLog 风格（Alt+1 / Alt+2 / Alt+Shift+1 / Alt+Shift+2）
+- 完善单行函数体/代码块、回调参数、表达式箭头函数保护及内联日志批量清理支持"""
 categories = ["tools"]
 engines.openidea = "^1.3"
 wasm = "dist/plugin.wasm"
