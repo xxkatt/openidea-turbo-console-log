@@ -4,12 +4,12 @@
 
 ## 功能与默认快捷键
 
-| 命令（按键映射名称） | 默认快捷键 | 功能说明 |
+| 命令（按键映射名称） | 默认快捷键（Win / macOS） | 功能说明 |
 | --- | --- | --- |
-| `Turbo Console Log: Insert Log` | `Alt+1` | 在合适位置插入 `console.log("🚀 ~ <函数名> ~ <变量名>: ", <变量名>);` |
-| `Turbo Console Log: Delete All Logs` | `Alt+2` | 删除当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
-| `Turbo Console Log: Comment All Logs` | `Alt+Shift+1` | 注释当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
-| `Turbo Console Log: Uncomment All Logs` | `Alt+Shift+2` | 取消注释当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
+| `Turbo Console Log: Insert Log` | `Alt+1` / `Option+1` | 在合适位置插入 `console.log("🚀 ~ <函数名> ~ <变量名>: ", <变量名>);` |
+| `Turbo Console Log: Delete All Logs` | `Alt+2` / `Option+2` | 删除当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
+| `Turbo Console Log: Comment All Logs` | `Alt+Shift+1` / `Option+Shift+1` | 注释当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
+| `Turbo Console Log: Uncomment All Logs` | `Alt+Shift+2` / `Option+Shift+2` | 取消注释当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
 
 以上命令同样支持在编辑器右键菜单的 **Turbo Console Log** 子菜单，以及 **随处搜索 / 查找操作** 中调用。
 
