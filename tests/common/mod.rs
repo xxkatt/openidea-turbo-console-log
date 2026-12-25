@@ -2,6 +2,7 @@ use openidea_plugin::Plugin;
 use openidea_plugin::mock::MockHost;
 use openidea_plugin_turbo_console_log::TurboConsoleLog;
 
+#[allow(dead_code)]
 pub fn run(cmd: &str, text: &str, sels: &[(u32, u32, u32, u32)]) -> String {
     run_with("/project/demo.ts", "typescript", cmd, text, sels)
 }

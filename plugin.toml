@@ -1,7 +1,7 @@
 id = "xxkatt.turbo-console-log"
 name = "Turbo Console Log"
 version = "0.1.4"
-description = """一键在合适位置插入带上下文的 console.log 语句（🚀 ~ 函数名 ~ 变量名: ），并支持一键注释、取消注释和删除当前文件中的所有插件日志。
+description = """一键在合适位置插入带上下文的调试日志语句（🚀 ~ 函数名 ~ 变量名），支持 JS / TS / Vue / Python / Java / Go / Rust，并支持一键注释、取消注释和删除当前文件中的所有插件日志（Go 缺失时自动补全 import "fmt"）。
 
 默认快捷键：
 - Alt+1（macOS：Option+1）：插入日志（Turbo Console Log: Insert Log）

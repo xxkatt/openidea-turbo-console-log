@@ -40,7 +40,7 @@ pub fn leading_whitespace(line: &str) -> &str {
     &line[..len]
 }
 
-pub fn detect_indent_unit(lines: &[&str]) -> String {
+pub fn detect_indent_unit_with_default(lines: &[&str], default_unit: &str) -> String {
     for line in lines {
         let ws = leading_whitespace(line);
         if ws.starts_with('\t') {
@@ -50,7 +50,7 @@ pub fn detect_indent_unit(lines: &[&str]) -> String {
             return ws.to_owned();
         }
     }
-    "  ".to_owned()
+    default_unit.to_owned()
 }
 
 pub fn child_indent(lines: &[&str], brace_line: usize, base_indent: &str, indent_unit: &str) -> String {
@@ -72,7 +72,7 @@ pub fn child_indent(lines: &[&str], brace_line: usize, base_indent: &str, indent
     format!("{base_indent}{indent_unit}")
 }
 
-pub fn escape_js_double_quoted(s: &str) -> String {
+pub fn escape_double_quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {

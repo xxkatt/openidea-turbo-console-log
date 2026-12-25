@@ -4,6 +4,9 @@
 use openidea_plugin::text::position;
 use openidea_plugin::{Error, Position, Range, TextEdit, TextEditor};
 
+use crate::lang::{self, Language};
+use crate::lang::cstyle::{CStyleBatchMode, CStyleInlineHit, CStyleLineAction};
+use crate::lang::python::PyLineAction;
 use crate::lexer::{LexContext, analyze_document_lines, scan_regex_literal_end};
 use crate::text::{compute_line_byte_spans, split_lines, utf16_len};
 
@@ -44,7 +47,375 @@ enum LineAction {
     InlineHits(Vec<InlineLogHit>),
 }
 
-pub fn comment_all_logs(editor: &TextEditor) -> Result<(), Error> {
+pub fn comment_all_logs(editor: &TextEditor, language: Language) -> Result<(), Error> {
+    match language {
+        Language::Js => comment_all_js(editor),
+        Language::Python => comment_all_python(editor),
+        Language::Java => comment_all_cstyle(editor, "System.out.println(", CStyleBatchMode::Java),
+        Language::Go => comment_all_cstyle(editor, "fmt.Println(", CStyleBatchMode::Go),
+        Language::Rust => comment_all_cstyle(editor, "println!(", CStyleBatchMode::Rust),
+    }
+}
+
+pub fn uncomment_all_logs(editor: &TextEditor, language: Language) -> Result<(), Error> {
+    match language {
+        Language::Js => uncomment_all_js(editor),
+        Language::Python => uncomment_all_python(editor),
+        Language::Java => uncomment_all_cstyle(editor, "System.out.println(", CStyleBatchMode::Java),
+        Language::Go => uncomment_all_cstyle(editor, "fmt.Println(", CStyleBatchMode::Go),
+        Language::Rust => uncomment_all_cstyle(editor, "println!(", CStyleBatchMode::Rust),
+    }
+}
+
+pub fn delete_all_logs(editor: &TextEditor, language: Language) -> Result<(), Error> {
+    match language {
+        Language::Js => delete_all_js(editor),
+        Language::Python => delete_all_python(editor),
+        Language::Java => delete_all_cstyle(editor, "System.out.println(", CStyleBatchMode::Java),
+        Language::Go => delete_all_cstyle(editor, "fmt.Println(", CStyleBatchMode::Go),
+        Language::Rust => delete_all_cstyle(editor, "println!(", CStyleBatchMode::Rust),
+    }
+}
+
+fn cstyle_code_starts(lines: &[&str], mode: CStyleBatchMode) -> Vec<bool> {
+    match mode {
+        CStyleBatchMode::Java => lang::java::analyze_code_starts(lines),
+        CStyleBatchMode::Go => lang::go::analyze_code_starts(lines),
+        CStyleBatchMode::Rust => lang::rust::analyze_code_starts(lines),
+    }
+}
+
+fn comment_all_python(editor: &TextEditor) -> Result<(), Error> {
+    for _ in 0..2 {
+        let doc = editor.document()?;
+        let lines = split_lines(&doc.text);
+        let code_starts = lang::python::analyze_code_starts(&lines);
+        let mut edits = Vec::new();
+
+        for (idx, line) in lines.iter().enumerate() {
+            if !code_starts[idx] {
+                continue;
+            }
+            if let Some(PyLineAction::ActiveStandalone { indent_bytes }) =
+                lang::python::classify_batch_line(line)
+            {
+                let col = utf16_len(&line[..indent_bytes]);
+                let pos = Position::new(idx as u32, col);
+                edits.push(TextEdit {
+                    range: Range::new(pos, pos),
+                    text: "# ".to_owned(),
+                });
+            }
+        }
+
+        if edits.is_empty() {
+            return Ok(());
+        }
+        match editor.apply_edits(doc.version, &edits) {
+            Ok(_) => return Ok(()),
+            Err(Error::Stale) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Stale)
+}
+
+fn uncomment_all_python(editor: &TextEditor) -> Result<(), Error> {
+    for _ in 0..2 {
+        let doc = editor.document()?;
+        let lines = split_lines(&doc.text);
+        let code_starts = lang::python::analyze_code_starts(&lines);
+        let mut edits = Vec::new();
+
+        for (idx, line) in lines.iter().enumerate() {
+            if !code_starts[idx] {
+                continue;
+            }
+            if let Some(PyLineAction::CommentedStandalone { hash_start, hash_end }) =
+                lang::python::classify_batch_line(line)
+            {
+                let start = Position::new(idx as u32, utf16_len(&line[..hash_start]));
+                let end = Position::new(idx as u32, utf16_len(&line[..hash_end]));
+                edits.push(TextEdit {
+                    range: Range::new(start, end),
+                    text: String::new(),
+                });
+            }
+        }
+
+        if edits.is_empty() {
+            return Ok(());
+        }
+        match editor.apply_edits(doc.version, &edits) {
+            Ok(_) => return Ok(()),
+            Err(Error::Stale) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Stale)
+}
+
+fn delete_all_python(editor: &TextEditor) -> Result<(), Error> {
+    for _ in 0..2 {
+        let doc = editor.document()?;
+        let line_spans = compute_line_byte_spans(&doc.text);
+        let lines: Vec<&str> = line_spans
+            .iter()
+            .map(|&(start, content_end, _)| &doc.text[start..content_end])
+            .collect();
+        let code_starts = lang::python::analyze_code_starts(&lines);
+        let mut ranges_to_delete: Vec<(usize, usize)> = Vec::new();
+
+        for (idx, &(start, content_end, full_end)) in line_spans.iter().enumerate() {
+            if !code_starts[idx] {
+                continue;
+            }
+            let line = &doc.text[start..content_end];
+            match lang::python::classify_batch_line(line) {
+                Some(PyLineAction::ActiveStandalone { .. } | PyLineAction::CommentedStandalone { .. }) => {
+                    push_standalone_line_delete(&line_spans, idx, start, content_end, full_end, &mut ranges_to_delete);
+                }
+                Some(PyLineAction::InlineDeletes(deletes)) => {
+                    for (ds, de) in deletes {
+                        ranges_to_delete.push((start + ds, start + de));
+                    }
+                }
+                None => {}
+            }
+        }
+
+        if ranges_to_delete.is_empty() {
+            return Ok(());
+        }
+        let edits = merge_delete_ranges(&doc.text, ranges_to_delete);
+        match editor.apply_edits(doc.version, &edits) {
+            Ok(_) => return Ok(()),
+            Err(Error::Stale) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Stale)
+}
+
+fn comment_all_cstyle(editor: &TextEditor, call_prefix: &str, mode: CStyleBatchMode) -> Result<(), Error> {
+    for _ in 0..2 {
+        let doc = editor.document()?;
+        let lines = split_lines(&doc.text);
+        let code_starts = cstyle_code_starts(&lines, mode);
+        let mut edits = Vec::new();
+
+        for (idx, line) in lines.iter().enumerate() {
+            if !code_starts[idx] {
+                continue;
+            }
+            match lang::cstyle::classify_batch_line(line, call_prefix, mode) {
+                Some(CStyleLineAction::ActiveStandalone { indent_bytes }) => {
+                    let col = utf16_len(&line[..indent_bytes]);
+                    let pos = Position::new(idx as u32, col);
+                    edits.push(TextEdit {
+                        range: Range::new(pos, pos),
+                        text: "// ".to_owned(),
+                    });
+                }
+                Some(CStyleLineAction::InlineHits(hits)) => {
+                    for hit in hits {
+                        if let CStyleInlineHit::Active { stmt_start, stmt_end, .. } = hit {
+                            let stmt = &line[stmt_start..stmt_end];
+                            if !stmt.contains("*/") {
+                                let start = Position::new(idx as u32, utf16_len(&line[..stmt_start]));
+                                let end = Position::new(idx as u32, utf16_len(&line[..stmt_end]));
+                                edits.push(TextEdit {
+                                    range: Range::new(start, end),
+                                    text: format!("/* {stmt} */"),
+                                });
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if edits.is_empty() {
+            return Ok(());
+        }
+        match editor.apply_edits(doc.version, &edits) {
+            Ok(_) => return Ok(()),
+            Err(Error::Stale) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Stale)
+}
+
+fn uncomment_all_cstyle(editor: &TextEditor, call_prefix: &str, mode: CStyleBatchMode) -> Result<(), Error> {
+    for _ in 0..2 {
+        let doc = editor.document()?;
+        let lines = split_lines(&doc.text);
+        let code_starts = cstyle_code_starts(&lines, mode);
+        let mut edits = Vec::new();
+
+        for (idx, line) in lines.iter().enumerate() {
+            if !code_starts[idx] {
+                continue;
+            }
+            match lang::cstyle::classify_batch_line(line, call_prefix, mode) {
+                Some(CStyleLineAction::CommentedLineStandalone {
+                    slash_start_bytes,
+                    slash_end_bytes,
+                }) => {
+                    let start = Position::new(idx as u32, utf16_len(&line[..slash_start_bytes]));
+                    let end = Position::new(idx as u32, utf16_len(&line[..slash_end_bytes]));
+                    edits.push(TextEdit {
+                        range: Range::new(start, end),
+                        text: String::new(),
+                    });
+                }
+                Some(CStyleLineAction::BlockCommentedStandalone {
+                    comment_start,
+                    comment_end,
+                    inner_start,
+                    inner_end,
+                }) => {
+                    let start = Position::new(idx as u32, utf16_len(&line[..comment_start]));
+                    let end = Position::new(idx as u32, utf16_len(&line[..comment_end]));
+                    edits.push(TextEdit {
+                        range: Range::new(start, end),
+                        text: line[inner_start..inner_end].to_owned(),
+                    });
+                }
+                Some(CStyleLineAction::InlineHits(hits)) => {
+                    for hit in hits {
+                        if let CStyleInlineHit::BlockCommented {
+                            comment_start,
+                            comment_end,
+                            inner_start,
+                            inner_end,
+                            ..
+                        } = hit
+                        {
+                            let start = Position::new(idx as u32, utf16_len(&line[..comment_start]));
+                            let end = Position::new(idx as u32, utf16_len(&line[..comment_end]));
+                            edits.push(TextEdit {
+                                range: Range::new(start, end),
+                                text: line[inner_start..inner_end].to_owned(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if edits.is_empty() {
+            return Ok(());
+        }
+        match editor.apply_edits(doc.version, &edits) {
+            Ok(_) => return Ok(()),
+            Err(Error::Stale) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Stale)
+}
+
+fn delete_all_cstyle(editor: &TextEditor, call_prefix: &str, mode: CStyleBatchMode) -> Result<(), Error> {
+    for _ in 0..2 {
+        let doc = editor.document()?;
+        let line_spans = compute_line_byte_spans(&doc.text);
+        let lines: Vec<&str> = line_spans
+            .iter()
+            .map(|&(start, content_end, _)| &doc.text[start..content_end])
+            .collect();
+        let code_starts = cstyle_code_starts(&lines, mode);
+        let mut ranges_to_delete: Vec<(usize, usize)> = Vec::new();
+
+        for (idx, &(start, content_end, full_end)) in line_spans.iter().enumerate() {
+            if !code_starts[idx] {
+                continue;
+            }
+            let line = &doc.text[start..content_end];
+            match lang::cstyle::classify_batch_line(line, call_prefix, mode) {
+                Some(
+                    CStyleLineAction::ActiveStandalone { .. }
+                    | CStyleLineAction::CommentedLineStandalone { .. }
+                    | CStyleLineAction::BlockCommentedStandalone { .. },
+                ) => {
+                    push_standalone_line_delete(&line_spans, idx, start, content_end, full_end, &mut ranges_to_delete);
+                }
+                Some(CStyleLineAction::InlineHits(hits)) => {
+                    for hit in hits {
+                        let (ds, de) = match hit {
+                            CStyleInlineHit::Active {
+                                delete_start,
+                                delete_end,
+                                ..
+                            }
+                            | CStyleInlineHit::BlockCommented {
+                                delete_start,
+                                delete_end,
+                                ..
+                            } => (delete_start, delete_end),
+                        };
+                        ranges_to_delete.push((start + ds, start + de));
+                    }
+                }
+                None => {}
+            }
+        }
+
+        if ranges_to_delete.is_empty() {
+            return Ok(());
+        }
+        let edits = merge_delete_ranges(&doc.text, ranges_to_delete);
+        match editor.apply_edits(doc.version, &edits) {
+            Ok(_) => return Ok(()),
+            Err(Error::Stale) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Stale)
+}
+
+fn push_standalone_line_delete(
+    line_spans: &[(usize, usize, usize)],
+    idx: usize,
+    start: usize,
+    content_end: usize,
+    full_end: usize,
+    out: &mut Vec<(usize, usize)>,
+) {
+    if full_end > content_end {
+        out.push((start, full_end));
+    } else if idx > 0 {
+        let prev_content_end = line_spans[idx - 1].1;
+        out.push((prev_content_end, content_end));
+    } else {
+        out.push((start, content_end));
+    }
+}
+
+fn merge_delete_ranges(text: &str, ranges_to_delete: Vec<(usize, usize)>) -> Vec<TextEdit> {
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges_to_delete.len());
+    for (s, e) in ranges_to_delete {
+        if let Some(last) = merged.last_mut() {
+            if s <= last.1 {
+                last.1 = last.1.max(e);
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+    merged
+        .into_iter()
+        .map(|(s, e)| TextEdit {
+            range: Range::new(position(text, s), position(text, e)),
+            text: String::new(),
+        })
+        .collect()
+}
+
+fn comment_all_js(editor: &TextEditor) -> Result<(), Error> {
     for _ in 0..2 {
         let doc = editor.document()?;
         let lines = split_lines(&doc.text);
@@ -96,7 +467,7 @@ pub fn comment_all_logs(editor: &TextEditor) -> Result<(), Error> {
     Err(Error::Stale)
 }
 
-pub fn uncomment_all_logs(editor: &TextEditor) -> Result<(), Error> {
+fn uncomment_all_js(editor: &TextEditor) -> Result<(), Error> {
     for _ in 0..2 {
         let doc = editor.document()?;
         let lines = split_lines(&doc.text);
@@ -168,7 +539,7 @@ pub fn uncomment_all_logs(editor: &TextEditor) -> Result<(), Error> {
     Err(Error::Stale)
 }
 
-pub fn delete_all_logs(editor: &TextEditor) -> Result<(), Error> {
+fn delete_all_js(editor: &TextEditor) -> Result<(), Error> {
     for _ in 0..2 {
         let doc = editor.document()?;
         let line_spans = compute_line_byte_spans(&doc.text);

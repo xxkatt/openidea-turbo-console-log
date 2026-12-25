@@ -1,12 +1,24 @@
 # Turbo Console Log
 
-面向 OpenIDEA 的轻量级 JS / TS / Vue 日志调试插件（Rust / WASM 实现）。根据当前光标或选中变量，自动在合适的作用域与位置插入带上下文信息的 `console.log` 语句，并支持一键注释、取消注释或删除当前文件中的所有插件日志。
+面向 OpenIDEA 的轻量级多语言日志调试插件（Rust / WASM 实现），支持 **JavaScript / TypeScript / Vue / Python / Java / Go / Rust**。根据当前光标或选中变量，自动在合适的作用域与位置插入带上下文信息的日志语句，并支持一键注释、取消注释或删除当前文件中的所有插件日志。
+
+## 支持语言与默认日志格式
+
+| 语言 | 文件后缀 | 插入日志格式 | 注释与特殊处理 |
+| --- | --- | --- | --- |
+| **JS / TS / Vue** | `.js` `.jsx` `.ts` `.tsx` `.mjs` `.cjs` `.mts` `.cts` `.vue` | `console.log("🚀 ~ <fn> ~ <var>: ", <var>);` | `//` 与 `/* */`；仅处理 Vue `<script>` 区域 |
+| **Python** | `.py` `.pyw` `.pyi` | `print("🚀 ~ <fn> ~ <var>:", <var>)` | `#` 注释；参数插桩自动跳过函数 docstring |
+| **Java** | `.java` | `System.out.println("🚀 ~ <fn> ~ <var>: " + <var>);` | `//` 与 `/* */`；复合表达式自动补括号防 `+` 优先级问题 |
+| **Go** | `.go` | `fmt.Println("🚀 ~ <fn> ~ <var>:", <var>)` | `//` 与 `/* */`；缺失 `fmt` 导入时自动补全 `import "fmt"` |
+| **Rust** | `.rs` | `println!("🚀 ~ <fn> ~ <var>: {:?}", <var>);` | `//` 与嵌套 `/* */`；隐式尾返回表达式自动前插，避免破坏返回值 |
+
+未支持的文件类型（如 `.md`、`.json`、`.toml` 等）会静默跳过，不做任何修改。
 
 ## 功能与默认快捷键
 
 | 命令（按键映射名称） | 默认快捷键（Win / macOS） | 功能说明 |
 | --- | --- | --- |
-| `Turbo Console Log: Insert Log` | `Alt+1` / `Option+1` | 在合适位置插入 `console.log("🚀 ~ <函数名> ~ <变量名>: ", <变量名>);` |
+| `Turbo Console Log: Insert Log` | `Alt+1` / `Option+1` | 在合适位置插入带 `🚀 ~` 上下文前缀的语言原生日志语句 |
 | `Turbo Console Log: Delete All Logs` | `Alt+2` / `Option+2` | 删除当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
 | `Turbo Console Log: Comment All Logs` | `Alt+Shift+1` / `Option+Shift+1` | 注释当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
 | `Turbo Console Log: Uncomment All Logs` | `Alt+Shift+2` / `Option+Shift+2` | 取消注释当前文件中所有由本插件插入的 `🚀 ~` 日志语句 |
