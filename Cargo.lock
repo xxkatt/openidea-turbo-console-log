@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-turbo-console-log"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "openidea-plugin",
 ]

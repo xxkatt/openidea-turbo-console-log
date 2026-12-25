@@ -1,6 +1,6 @@
 id = "xxkatt.turbo-console-log"
 name = "Turbo Console Log"
-version = "0.1.4"
+version = "0.2.0"
 description = """一键在合适位置插入带上下文的调试日志语句（🚀 ~ 函数名 ~ 变量名），支持 JS / TS / Vue / Python / Java / Go / Rust，并支持一键注释、取消注释和删除当前文件中的所有插件日志（Go 缺失时自动补全 import "fmt"）。
 
 默认快捷键：
@@ -15,7 +15,15 @@ authors = ["xxkatt"]
 license = "MIT"
 icon = "icon.svg"
 icon-dark = "icon_dark.svg"
-change-notes = """0.1.4
+change-notes = """0.2.0
+- 新增 Python、Java、Go、Rust 四门语言支持（含插入日志、一键注释、取消注释、删除全部日志）
+- Go 支持自动复用已有 fmt 别名/点导入，空导入原地升级，缺失时自动补全 import "fmt"
+- Rust 支持隐式尾返回表达式前插保护、生命周期与原始字符串识别及嵌套块注释
+- Python 支持基于缩进的作用域推导、docstring 自动跳过与 # 注释批处理
+- Java 支持 Lambda、文本块与表达式 + 优先级自动补括号
+- 未支持的文件类型与多行选区静默跳过，避免误改
+
+0.1.4
 - 插件概览与文档中的默认快捷键说明补充 macOS 对应按键（Option+1 / Option+2 / Option+Shift+1 / Option+Shift+2）
 
 0.1.3
