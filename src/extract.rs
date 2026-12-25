@@ -1,7 +1,7 @@
 //! Variable / expression extraction at the cursor or selection.
 
-use openidea_plugin::text::offset;
 use openidea_plugin::Range;
+use openidea_plugin::text::offset;
 
 use crate::text::{is_ident_char, is_js_keyword, utf16_col_to_byte};
 
@@ -10,6 +10,9 @@ pub fn extract_variable(text: &str, lines: &[&str], sel: Range) -> Option<String
         let start = offset(text, sel.start)?;
         let end = offset(text, sel.end)?;
         let raw = text.get(start.min(end)..end.max(start))?.trim();
+        if raw.contains(['\n', '\r']) {
+            return None;
+        }
         if !raw.is_empty() {
             return Some(raw.to_owned());
         }
@@ -26,16 +29,17 @@ pub fn extract_variable(text: &str, lines: &[&str], sel: Range) -> Option<String
     }
 
     // Find an identifier char at or immediately before the cursor.
-    let anchor = if col_byte < line.len() && line[col_byte..].chars().next().is_some_and(is_ident_char) {
-        Some(col_byte)
-    } else if col_byte > 0 {
-        line[..col_byte]
-            .char_indices()
-            .next_back()
-            .and_then(|(i, c)| is_ident_char(c).then_some(i))
-    } else {
-        None
-    };
+    let anchor =
+        if col_byte < line.len() && line[col_byte..].chars().next().is_some_and(is_ident_char) {
+            Some(col_byte)
+        } else if col_byte > 0 {
+            line[..col_byte]
+                .char_indices()
+                .next_back()
+                .and_then(|(i, c)| is_ident_char(c).then_some(i))
+        } else {
+            None
+        };
 
     if let Some(pos) = anchor {
         let end = line[pos..]
@@ -72,7 +76,9 @@ fn extract_indexed_at_bracket(line: &str, col_byte: usize) -> Option<String> {
     }?;
 
     let open_bracket = find_matching_open_bracket(line.as_bytes(), close_bracket)?;
-    let before = line[..open_bracket].strip_suffix("?.").map_or(open_bracket, |s| s.len());
+    let before = line[..open_bracket]
+        .strip_suffix("?.")
+        .map_or(open_bracket, |s| s.len());
     let ident_start = line[..before]
         .char_indices()
         .rev()

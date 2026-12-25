@@ -9,8 +9,8 @@
 | **JS / TS / Vue** | `.js` `.jsx` `.ts` `.tsx` `.mjs` `.cjs` `.mts` `.cts` `.vue` | `console.log("🚀 ~ <fn> ~ <var>: ", <var>);` | `//` 与 `/* */`；仅处理 Vue `<script>` 区域 |
 | **Python** | `.py` `.pyw` `.pyi` | `print("🚀 ~ <fn> ~ <var>:", <var>)` | `#` 注释；参数插桩自动跳过函数 docstring |
 | **Java** | `.java` | `System.out.println("🚀 ~ <fn> ~ <var>: " + <var>);` | `//` 与 `/* */`；复合表达式自动补括号防 `+` 优先级问题 |
-| **Go** | `.go` | `fmt.Println("🚀 ~ <fn> ~ <var>:", <var>)` | `//` 与 `/* */`；缺失 `fmt` 导入时自动补全 `import "fmt"` |
-| **Rust** | `.rs` | `println!("🚀 ~ <fn> ~ <var>: {:?}", <var>);` | `//` 与嵌套 `/* */`；隐式尾返回表达式自动前插，避免破坏返回值 |
+| **Go** | `.go` | `fmt.Println("🚀 ~ <fn> ~ <var>:", <var>)` | `//` 与 `/* */`；自动复用已有别名/点导入，缺失时补全 `import "fmt"` |
+| **Rust** | `.rs` | `println!("🚀 ~ <fn> ~ <var>: {:?}", <var>);` | `//` 与嵌套 `/* */`；`println!` 隐式借用不移动所有权，隐式尾返回自动前插 |
 
 未支持的文件类型（如 `.md`、`.json`、`.toml` 等）会静默跳过，不做任何修改。
 

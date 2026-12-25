@@ -19,7 +19,11 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
     let selections = editor.selections()?;
     for _ in 0..2 {
         let doc = editor.document()?;
-        let eol = if doc.text.contains("\r\n") { "\r\n" } else { "\n" };
+        let eol = if doc.text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let lines = split_lines(&doc.text);
         let default_indent = match language {
             Language::Js => "  ",
@@ -34,6 +38,16 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
             Language::Java => DocAnalysis::CodeStarts(lang::java::analyze_code_starts(&lines)),
             Language::Go => DocAnalysis::CodeStarts(lang::go::analyze_code_starts(&lines)),
             Language::Rust => DocAnalysis::CodeStarts(lang::rust::analyze_code_starts(&lines)),
+        };
+
+        // For Go, inspect existing `"fmt"` import (standard / alias / dot / blank / missing)
+        // up front so we reuse aliases or plan an import edit consistently.
+        let (go_call_prefix, go_import_plan) = match (&analysis, language) {
+            (DocAnalysis::CodeStarts(cs), Language::Go) => {
+                let (prefix, plan) = lang::go::plan_fmt_import_and_prefix(&lines, cs, eol);
+                (Some(prefix), plan)
+            }
+            _ => (None, None),
         };
 
         // Group insertions by anchor so multi-cursor edits at the same position merge cleanly.
@@ -54,21 +68,41 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
 
             let sel_line = (sel.start.line as usize).min(lines.len().saturating_sub(1));
             let placed = match (&analysis, language) {
-                (DocAnalysis::Js(lex_info), Language::Js) => {
-                    resolve_placement(&lines, lex_info, sel_line, sel.start.character, &indent_unit)
-                }
-                (DocAnalysis::CodeStarts(cs), Language::Python) => {
-                    lang::python::resolve_placement(&lines, cs, sel_line, sel.start.character, &indent_unit)
-                }
-                (DocAnalysis::CodeStarts(cs), Language::Java) => {
-                    lang::java::resolve_placement(&lines, cs, sel_line, sel.start.character, &indent_unit)
-                }
-                (DocAnalysis::CodeStarts(cs), Language::Go) => {
-                    lang::go::resolve_placement(&lines, cs, sel_line, sel.start.character, &indent_unit)
-                }
-                (DocAnalysis::CodeStarts(cs), Language::Rust) => {
-                    lang::rust::resolve_placement(&lines, cs, sel_line, sel.start.character, &indent_unit)
-                }
+                (DocAnalysis::Js(lex_info), Language::Js) => resolve_placement(
+                    &lines,
+                    lex_info,
+                    sel_line,
+                    sel.start.character,
+                    &indent_unit,
+                ),
+                (DocAnalysis::CodeStarts(cs), Language::Python) => lang::python::resolve_placement(
+                    &lines,
+                    cs,
+                    sel_line,
+                    sel.start.character,
+                    &indent_unit,
+                ),
+                (DocAnalysis::CodeStarts(cs), Language::Java) => lang::java::resolve_placement(
+                    &lines,
+                    cs,
+                    sel_line,
+                    sel.start.character,
+                    &indent_unit,
+                ),
+                (DocAnalysis::CodeStarts(cs), Language::Go) => lang::go::resolve_placement(
+                    &lines,
+                    cs,
+                    sel_line,
+                    sel.start.character,
+                    &indent_unit,
+                ),
+                (DocAnalysis::CodeStarts(cs), Language::Rust) => lang::rust::resolve_placement(
+                    &lines,
+                    cs,
+                    sel_line,
+                    sel.start.character,
+                    &indent_unit,
+                ),
                 _ => None,
             };
             let Some((anchor, indent, scope)) = placed else {
@@ -81,7 +115,13 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
             }
             seen.push(key);
 
-            let log_stmt = lang::format_log_line(language, &indent, scope.as_deref(), &var_expr);
+            let log_stmt = lang::format_log_line(
+                language,
+                &indent,
+                scope.as_deref(),
+                &var_expr,
+                go_call_prefix.as_deref(),
+            );
             grouped.entry(anchor).or_default().push(log_stmt);
         }
 
@@ -107,7 +147,10 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
                         last_cursor_pos = Some(Position::new(target_line, utf16_len(last)));
                     }
                 }
-                InsertAnchor::InlineBefore { line: line_idx, col_byte } => {
+                InsertAnchor::InlineBefore {
+                    line: line_idx,
+                    col_byte,
+                } => {
                     let byte = col_byte.min(lines[line_idx].len());
                     let col = utf16_len(&lines[line_idx][..byte]);
                     let pos = Position::new(line_idx as u32, col);
@@ -119,13 +162,17 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
                     });
                     last_cursor_pos = Some(Position::new(line_idx as u32, col + utf16_len(&text)));
                 }
-                InsertAnchor::InlineAfterBrace { line: line_idx, col_byte } => {
+                InsertAnchor::InlineAfterBrace {
+                    line: line_idx,
+                    col_byte,
+                } => {
                     let insert_byte = (col_byte + 1).min(lines[line_idx].len());
                     let col = utf16_len(&lines[line_idx][..insert_byte]);
                     let pos = Position::new(line_idx as u32, col);
                     let after = &lines[line_idx][insert_byte..];
                     let after_trimmed = after.trim_start_matches([' ', '\t']);
-                    let has_following_stmt = !after_trimmed.is_empty() && !after_trimmed.starts_with('}');
+                    let has_following_stmt =
+                        !after_trimmed.is_empty() && !after_trimmed.starts_with('}');
                     let joined = join_inline_stmts(stmts, has_following_stmt);
                     let text = if after.starts_with([' ', '\t']) {
                         format!(" {joined}")
@@ -147,7 +194,8 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
                     let col = utf16_len(&lines[line_idx][..byte]);
                     let pos = Position::new(line_idx as u32, col);
                     let after_trimmed = lines[line_idx][byte..].trim_start_matches([' ', '\t']);
-                    let has_following_stmt = !after_trimmed.is_empty() && !after_trimmed.starts_with('}');
+                    let has_following_stmt =
+                        !after_trimmed.is_empty() && !after_trimmed.starts_with('}');
                     let joined = join_inline_stmts(stmts, has_following_stmt);
                     let text = if needs_semicolon {
                         format!("; {joined}")
@@ -180,36 +228,34 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
             }
         }
 
+        // Sort all log edits strictly by document position and deduplicate any colliding edits.
+        sort_edits(&mut log_edits);
         let log_edit_count = log_edits.len();
         let mut edits = Vec::with_capacity(log_edits.len() + 1);
-
-        // For Go, automatically add `import "fmt"` when missing in the same atomic edit batch.
         let mut import_line_shift = 0u32;
-        if language == Language::Go {
-            if let DocAnalysis::CodeStarts(ref cs) = analysis {
-                if let Some((import_edit, added_lines)) = lang::go::plan_fmt_import_edit(&lines, cs, eol) {
-                    let no_overlap = log_edits
-                        .first()
-                        .is_none_or(|first| import_edit.range.end < first.range.start);
-                    if no_overlap {
-                        let imp_line = import_edit.range.start.line;
-                        edits.push(import_edit);
-                        if last_cursor_pos.is_some_and(|p| imp_line <= p.line) {
-                            import_line_shift = added_lines;
-                        }
-                    }
-                }
+
+        if let Some((import_edit, added_lines)) = go_import_plan
+            && log_edits
+                .iter()
+                .all(|e| !edits_overlap(&import_edit.range, &e.range))
+        {
+            if let Some(pos) = last_cursor_pos
+                && import_edit.range.start.line <= pos.line
+            {
+                import_line_shift = added_lines;
             }
+            edits.push(import_edit);
         }
         edits.extend(log_edits);
+        sort_edits(&mut edits);
 
         match editor.apply_edits(doc.version, &edits) {
             Ok(_) => {
-                if log_edit_count == 1 {
-                    if let Some(pos) = last_cursor_pos {
-                        let shifted = Position::new(pos.line + import_line_shift, pos.character);
-                        let _ = editor.set_selections(&[Range::new(shifted, shifted)]);
-                    }
+                if log_edit_count == 1
+                    && let Some(pos) = last_cursor_pos
+                {
+                    let shifted = Position::new(pos.line + import_line_shift, pos.character);
+                    let _ = editor.set_selections(&[Range::new(shifted, shifted)]);
                 }
                 return Ok(());
             }
@@ -218,6 +264,29 @@ pub fn insert_logs(editor: &TextEditor, language: Language) -> Result<(), Error>
         }
     }
     Err(Error::Stale)
+}
+
+fn sort_edits(edits: &mut [TextEdit]) {
+    edits.sort_by_key(|e| {
+        (
+            e.range.start.line,
+            e.range.start.character,
+            e.range.end.line,
+            e.range.end.character,
+        )
+    });
+}
+
+/// Returns `true` if two `Range`s overlap or target the exact same insertion point.
+fn edits_overlap(a: &Range, b: &Range) -> bool {
+    if a.start == b.start {
+        return true;
+    }
+    if a.start < b.start {
+        a.end > b.start
+    } else {
+        b.end > a.start
+    }
 }
 
 fn join_inline_stmts(stmts: &[String], needs_trailing_semi: bool) -> String {

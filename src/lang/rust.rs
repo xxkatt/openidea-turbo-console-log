@@ -279,7 +279,10 @@ fn extract_declared_var(line: &str) -> Option<String> {
             .strip_prefix("mut ")
             .unwrap_or(after_let.trim_start())
             .trim_start();
-        let ident: String = after_mut.chars().take_while(|c| is_ident_char(*c)).collect();
+        let ident: String = after_mut
+            .chars()
+            .take_while(|c| is_ident_char(*c))
+            .collect();
         if !ident.is_empty() && ident != "_" && !is_keyword(&ident) {
             return Some(ident);
         }
@@ -292,7 +295,10 @@ fn extract_declared_var(line: &str) -> Option<String> {
                 .strip_prefix("mut ")
                 .unwrap_or(after.trim_start())
                 .trim_start();
-            let ident: String = after_mut.chars().take_while(|c| is_ident_char(*c)).collect();
+            let ident: String = after_mut
+                .chars()
+                .take_while(|c| is_ident_char(*c))
+                .collect();
             if !ident.is_empty() && !is_keyword(&ident) {
                 return Some(ident);
             }
@@ -388,7 +394,8 @@ pub fn resolve_placement(
 
     // 5. Enclosing function & statement start.
     let scope = enclosing_fn(lines, code_starts, sel_line);
-    let stmt_start = cstyle::find_statement_start(lines, code_starts, sel_line, strip_line, is_stmt_brace_line);
+    let stmt_start =
+        cstyle::find_statement_start(lines, code_starts, sel_line, strip_line, is_stmt_brace_line);
     let stmt_indent = leading_whitespace(lines[stmt_start]).to_owned();
     let start_stripped = strip_line(lines[stmt_start]);
     let trimmed_start = start_stripped.trim();
@@ -421,7 +428,13 @@ pub fn resolve_placement(
     }
 
     // 9. Normal or multi-line statement (check for implicit tail return expression!).
-    let end_line = cstyle::find_statement_end(lines, code_starts, stmt_start, strip_line, continues_next_line);
+    let end_line = cstyle::find_statement_end(
+        lines,
+        code_starts,
+        stmt_start,
+        strip_line,
+        continues_next_line,
+    );
     if is_implicit_tail_expression(lines, code_starts, stmt_start, end_line) {
         return Some((InsertAnchor::BeforeLine(stmt_start), stmt_indent, scope));
     }
@@ -612,12 +625,12 @@ fn is_valid_fn_prefix(prefix: &str) -> bool {
         }
         let mut matched = false;
         for kw in ["default", "const", "async", "unsafe", "extern"] {
-            if let Some(after) = rest.strip_prefix(kw) {
-                if after.is_empty() || after.starts_with(char::is_whitespace) {
-                    rest = after;
-                    matched = true;
-                    break;
-                }
+            if let Some(after) = rest.strip_prefix(kw)
+                && (after.is_empty() || after.starts_with(char::is_whitespace))
+            {
+                rest = after;
+                matched = true;
+                break;
             }
         }
         if !matched {
@@ -636,8 +649,8 @@ fn detect_fn_param_header(
     let mut brace_line = None;
     let mut brace_col = 0usize;
 
-    for idx in sel_line..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(sel_line) {
+        let stripped = strip_line(line);
         if let Some(pos) = find_body_open_brace(&stripped) {
             if idx == sel_line && col_byte > pos {
                 return None;
@@ -666,7 +679,10 @@ fn detect_fn_param_header(
 fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usize, usize)> {
     let stripped_first = strip_line(lines[stmt_start]);
     let trimmed = stripped_first.trim();
-    let t = trimmed.strip_prefix('}').map(str::trim_start).unwrap_or(trimmed);
+    let t = trimmed
+        .strip_prefix('}')
+        .map(str::trim_start)
+        .unwrap_or(trimmed);
     let t = t.strip_prefix("else ").map(str::trim_start).unwrap_or(t);
     let is_control = starts_with_kw(t, "if")
         || starts_with_kw(t, "for")
@@ -679,8 +695,8 @@ fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usi
     let max_fwd = (stmt_start + 6).min(lines.len().saturating_sub(1));
     let mut parens = 0i32;
     let mut brackets = 0i32;
-    for idx in stmt_start..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(stmt_start) {
+        let stripped = strip_line(line);
         for (byte_idx, ch) in stripped.char_indices() {
             match ch {
                 '(' => parens += 1,
@@ -707,7 +723,10 @@ fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripp
         return true;
     }
     let trimmed = before.trim_start();
-    let t = trimmed.strip_prefix('}').map(str::trim_start).unwrap_or(trimmed);
+    let t = trimmed
+        .strip_prefix('}')
+        .map(str::trim_start)
+        .unwrap_or(trimmed);
     if starts_with_kw(t, "if")
         || starts_with_kw(t, "for")
         || starts_with_kw(t, "while")
@@ -742,18 +761,16 @@ fn find_enclosing_closure_pipes(stripped: &str, col_byte: usize) -> Option<(usiz
             let valid_start = before.is_empty()
                 || before.ends_with(['(', '[', '{', ',', '=', ':', ';'])
                 || before.ends_with("move");
-            if valid_start {
-                if let Some(rel_close) = stripped[i + 1..].find('|') {
-                    let close = i + 1 + rel_close;
-                    // Reject `||` as closing pipe and reject `;` inside `|...|`.
-                    let inside = &stripped[i + 1..close];
-                    if bytes.get(close + 1) != Some(&b'|') && !inside.contains(';') {
-                        if col > i && col <= close {
-                            return Some((i, close));
-                        }
-                        i = close + 1;
-                        continue;
+            if valid_start && let Some(rel_close) = stripped[i + 1..].find('|') {
+                let close = i + 1 + rel_close;
+                // Reject `||` as closing pipe and reject `;` inside `|...|`.
+                let inside = &stripped[i + 1..close];
+                if bytes.get(close + 1) != Some(&b'|') && !inside.contains(';') {
+                    if col > i && col <= close {
+                        return Some((i, close));
                     }
+                    i = close + 1;
+                    continue;
                 }
             }
         }
@@ -775,10 +792,10 @@ fn find_brace_after_closure_pipe(
     let mut offset = rest.len() - after_ret.len();
     if let Some(r) = after_ret.strip_prefix("->") {
         // Scan up to `{` on the same line (stop at `;` or `,`).
-        if let Some(b_rel) = find_body_open_brace(r) {
-            if !r[..b_rel].contains(';') {
-                return Some((pipe_line, close_pipe + 1 + offset + 2 + b_rel));
-            }
+        if let Some(b_rel) = find_body_open_brace(r)
+            && !r[..b_rel].contains(';')
+        {
+            return Some((pipe_line, close_pipe + 1 + offset + 2 + b_rel));
         }
         return None;
     }
@@ -931,7 +948,11 @@ fn handle_match_arm(
             }
             let header_indent = leading_whitespace(lines[sel_line]).to_owned();
             let body_indent = child_indent(lines, sel_line, &header_indent, indent_unit);
-            return Some(Some((InsertAnchor::AfterLine(sel_line), body_indent, scope)));
+            return Some(Some((
+                InsertAnchor::AfterLine(sel_line),
+                body_indent,
+                scope,
+            )));
         }
         // Cursor is inside the single-line block `{ ... }` after `=>`; let `detect_same_line_block_body` handle it.
         return None;

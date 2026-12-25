@@ -8,8 +8,8 @@ pub mod rust;
 
 use openidea_plugin::TextEditor;
 
-use crate::text::escape_double_quoted;
 use crate::LOG_PREFIX;
+use crate::text::escape_double_quoted;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -31,19 +31,8 @@ pub fn detect_language(editor: &TextEditor) -> Option<Language> {
 
 fn language_from_id(id: &str) -> Option<Language> {
     match id.trim().to_ascii_lowercase().as_str() {
-        "javascript"
-        | "typescript"
-        | "javascriptreact"
-        | "typescriptreact"
-        | "js"
-        | "ts"
-        | "jsx"
-        | "tsx"
-        | "vue"
-        | "mjs"
-        | "cjs"
-        | "mts"
-        | "cts" => Some(Language::Js),
+        "javascript" | "typescript" | "javascriptreact" | "typescriptreact" | "js" | "ts"
+        | "jsx" | "tsx" | "vue" | "mjs" | "cjs" | "mts" | "cts" => Some(Language::Js),
         "python" | "py" => Some(Language::Python),
         "java" => Some(Language::Java),
         "go" | "golang" => Some(Language::Go),
@@ -65,14 +54,22 @@ fn language_from_path(path: &str) -> Option<Language> {
     }
 }
 
-pub fn format_log_line(lang: Language, indent: &str, scope: Option<&str>, var_expr: &str) -> String {
+pub fn format_log_line(
+    lang: Language,
+    indent: &str,
+    scope: Option<&str>,
+    var_expr: &str,
+    go_call_prefix: Option<&str>,
+) -> String {
     match lang {
         Language::Js => {
             let escaped_var = escape_double_quoted(var_expr);
             match scope {
                 Some(fn_name) if !fn_name.is_empty() => {
                     let escaped_fn = escape_double_quoted(fn_name);
-                    format!("{indent}console.log(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}: \", {var_expr});")
+                    format!(
+                        "{indent}console.log(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}: \", {var_expr});"
+                    )
                 }
                 _ => format!("{indent}console.log(\"{LOG_PREFIX} {escaped_var}: \", {var_expr});"),
             }
@@ -82,7 +79,9 @@ pub fn format_log_line(lang: Language, indent: &str, scope: Option<&str>, var_ex
             match scope {
                 Some(fn_name) if !fn_name.is_empty() => {
                     let escaped_fn = escape_double_quoted(fn_name);
-                    format!("{indent}print(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}:\", {var_expr})")
+                    format!(
+                        "{indent}print(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}:\", {var_expr})"
+                    )
                 }
                 _ => format!("{indent}print(\"{LOG_PREFIX} {escaped_var}:\", {var_expr})"),
             }
@@ -97,19 +96,26 @@ pub fn format_log_line(lang: Language, indent: &str, scope: Option<&str>, var_ex
             match scope {
                 Some(fn_name) if !fn_name.is_empty() => {
                     let escaped_fn = escape_double_quoted(fn_name);
-                    format!("{indent}System.out.println(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}: \" + {value_expr});")
+                    format!(
+                        "{indent}System.out.println(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}: \" + {value_expr});"
+                    )
                 }
-                _ => format!("{indent}System.out.println(\"{LOG_PREFIX} {escaped_var}: \" + {value_expr});"),
+                _ => format!(
+                    "{indent}System.out.println(\"{LOG_PREFIX} {escaped_var}: \" + {value_expr});"
+                ),
             }
         }
         Language::Go => {
             let escaped_var = escape_double_quoted(var_expr);
+            let call = go_call_prefix.unwrap_or("fmt.Println(");
             match scope {
                 Some(fn_name) if !fn_name.is_empty() => {
                     let escaped_fn = escape_double_quoted(fn_name);
-                    format!("{indent}fmt.Println(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}:\", {var_expr})")
+                    format!(
+                        "{indent}{call}\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}:\", {var_expr})"
+                    )
                 }
-                _ => format!("{indent}fmt.Println(\"{LOG_PREFIX} {escaped_var}:\", {var_expr})"),
+                _ => format!("{indent}{call}\"{LOG_PREFIX} {escaped_var}:\", {var_expr})"),
             }
         }
         Language::Rust => {
@@ -117,9 +123,13 @@ pub fn format_log_line(lang: Language, indent: &str, scope: Option<&str>, var_ex
             match scope {
                 Some(fn_name) if !fn_name.is_empty() => {
                     let escaped_fn = escape_rust_format_literal(fn_name);
-                    format!("{indent}println!(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}: {{:?}}\", {var_expr});")
+                    format!(
+                        "{indent}println!(\"{LOG_PREFIX} {escaped_fn} ~ {escaped_var}: {{:?}}\", {var_expr});"
+                    )
                 }
-                _ => format!("{indent}println!(\"{LOG_PREFIX} {escaped_var}: {{:?}}\", {var_expr});"),
+                _ => {
+                    format!("{indent}println!(\"{LOG_PREFIX} {escaped_var}: {{:?}}\", {var_expr});")
+                }
             }
         }
     }

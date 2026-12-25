@@ -12,8 +12,16 @@ pub fn compute_line_byte_spans(text: &str) -> Vec<(usize, usize, usize)> {
     let mut start = 0;
     for part in text.split('\n') {
         let raw_end = start + part.len();
-        let content_end = if part.ends_with('\r') { raw_end - 1 } else { raw_end };
-        let full_end = if raw_end < text.len() { raw_end + 1 } else { raw_end };
+        let content_end = if part.ends_with('\r') {
+            raw_end - 1
+        } else {
+            raw_end
+        };
+        let full_end = if raw_end < text.len() {
+            raw_end + 1
+        } else {
+            raw_end
+        };
         spans.push((start, content_end, full_end));
         start = full_end;
     }
@@ -53,7 +61,12 @@ pub fn detect_indent_unit_with_default(lines: &[&str], default_unit: &str) -> St
     default_unit.to_owned()
 }
 
-pub fn child_indent(lines: &[&str], brace_line: usize, base_indent: &str, indent_unit: &str) -> String {
+pub fn child_indent(
+    lines: &[&str],
+    brace_line: usize,
+    base_indent: &str,
+    indent_unit: &str,
+) -> String {
     // Prefer matching the first non-empty line inside the block if it is indented deeper.
     for line in lines.iter().skip(brace_line + 1).take(6) {
         let t = line.trim();

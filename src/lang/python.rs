@@ -1,7 +1,7 @@
 //! Python lexical analysis, variable extraction, placement, and batch log detection.
 
-use openidea_plugin::text::offset;
 use openidea_plugin::Range;
+use openidea_plugin::text::offset;
 
 use crate::placement::InsertAnchor;
 use crate::text::{child_indent, leading_whitespace, utf16_col_to_byte};
@@ -266,6 +266,9 @@ pub fn extract_variable(text: &str, lines: &[&str], sel: Range) -> Option<String
         let start = offset(text, sel.start)?;
         let end = offset(text, sel.end)?;
         let raw = text.get(start.min(end)..end.max(start))?.trim();
+        if raw.contains(['\n', '\r']) {
+            return None;
+        }
         if !raw.is_empty() {
             return Some(raw.to_owned());
         }
@@ -279,16 +282,17 @@ pub fn extract_variable(text: &str, lines: &[&str], sel: Range) -> Option<String
         return Some(expr);
     }
 
-    let anchor = if col_byte < line.len() && line[col_byte..].chars().next().is_some_and(is_ident_char) {
-        Some(col_byte)
-    } else if col_byte > 0 {
-        line[..col_byte]
-            .char_indices()
-            .next_back()
-            .and_then(|(i, c)| is_ident_char(c).then_some(i))
-    } else {
-        None
-    };
+    let anchor =
+        if col_byte < line.len() && line[col_byte..].chars().next().is_some_and(is_ident_char) {
+            Some(col_byte)
+        } else if col_byte > 0 {
+            line[..col_byte]
+                .char_indices()
+                .next_back()
+                .and_then(|(i, c)| is_ident_char(c).then_some(i))
+        } else {
+            None
+        };
 
     if let Some(pos) = anchor {
         let end = line[pos..]
@@ -489,16 +493,21 @@ pub fn resolve_placement(
 
     // 6. Compound block header (`if`, `elif`, `else`, `for`, `async for`, `while`, `with`, `async with`,
     //    `try`, `except`, `finally`, `case`): insert inside body (or inline for single-line suite).
-    if is_compound_header_start(trimmed_start) {
-        if let Some((colon_line, colon_col)) = find_header_colon(lines, stmt_start) {
-            if let Some(placed) =
-                try_single_line_suite(lines, colon_line, colon_col, sel_line, col_byte, scope.clone())
-            {
-                return Some(placed);
-            }
-            let body_indent = child_indent(lines, colon_line, &stmt_indent, indent_unit);
-            return Some((InsertAnchor::AfterLine(colon_line), body_indent, scope));
+    if is_compound_header_start(trimmed_start)
+        && let Some((colon_line, colon_col)) = find_header_colon(lines, stmt_start)
+    {
+        if let Some(placed) = try_single_line_suite(
+            lines,
+            colon_line,
+            colon_col,
+            sel_line,
+            col_byte,
+            scope.clone(),
+        ) {
+            return Some(placed);
         }
+        let body_indent = child_indent(lines, colon_line, &stmt_indent, indent_unit);
+        return Some((InsertAnchor::AfterLine(colon_line), body_indent, scope));
     }
 
     // 7. Normal or multi-line statement.
@@ -518,7 +527,10 @@ fn starts_with_keyword(trimmed: &str, kw: &str) -> bool {
 }
 
 fn is_compound_header_start(trimmed: &str) -> bool {
-    let t = trimmed.strip_prefix("async ").unwrap_or(trimmed).trim_start();
+    let t = trimmed
+        .strip_prefix("async ")
+        .unwrap_or(trimmed)
+        .trim_start();
     [
         "if", "elif", "else", "for", "while", "with", "try", "except", "finally", "case",
     ]
@@ -532,10 +544,17 @@ fn is_cursor_in_lambda(stripped: &str, col_byte: usize) -> bool {
     let mut search_from = 0;
     while let Some(rel) = stripped[search_from..].find("lambda") {
         let pos = search_from + rel;
-        let before_ok = pos == 0 || !stripped[..pos].chars().next_back().is_some_and(is_ident_char);
+        let before_ok = pos == 0
+            || !stripped[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(is_ident_char);
         let after_pos = pos + "lambda".len();
-        let after_ok =
-            after_pos >= stripped.len() || !stripped[after_pos..].chars().next().is_some_and(is_ident_char);
+        let after_ok = after_pos >= stripped.len()
+            || !stripped[after_pos..]
+                .chars()
+                .next()
+                .is_some_and(is_ident_char);
         if before_ok && after_ok && col >= pos {
             // Confirm this `lambda` has a `:` on the line and we haven't exited its enclosing parens.
             if stripped[after_pos..].contains(':') {
@@ -612,15 +631,24 @@ fn detect_def_header(
     let header_indent = leading_whitespace(lines[start_line]).to_owned();
 
     // Check for single-line suite after `:`, e.g. `def f(x): return x`.
-    if let Some(placed) =
-        try_single_line_suite(lines, colon_line, colon_col, sel_line, col_byte, Some(fn_name.clone()))
-    {
+    if let Some(placed) = try_single_line_suite(
+        lines,
+        colon_line,
+        colon_col,
+        sel_line,
+        col_byte,
+        Some(fn_name.clone()),
+    ) {
         return Some(placed);
     }
 
     let body_indent = child_indent(lines, colon_line, &header_indent, indent_unit);
     let insert_after = skip_leading_docstring(lines, colon_line, &body_indent);
-    Some((InsertAnchor::AfterLine(insert_after), body_indent, Some(fn_name)))
+    Some((
+        InsertAnchor::AfterLine(insert_after),
+        body_indent,
+        Some(fn_name),
+    ))
 }
 
 fn try_single_line_suite(
@@ -780,8 +808,8 @@ fn find_header_colon(lines: &[&str], start_line: usize) -> Option<(usize, usize)
     let mut bracket = 0i32;
     let mut brace = 0i32;
 
-    for idx in start_line..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(start_line) {
+        let stripped = strip_line(line);
         for (i, b) in stripped.bytes().enumerate() {
             match b {
                 b'(' => paren += 1,
@@ -804,7 +832,10 @@ fn parse_def_name(trimmed: &str) -> Option<String> {
         .map(str::trim_start)
         .unwrap_or(trimmed);
     let after_def = rest.strip_prefix("def ")?.trim_start();
-    let name: String = after_def.chars().take_while(|c| is_ident_char(*c)).collect();
+    let name: String = after_def
+        .chars()
+        .take_while(|c| is_ident_char(*c))
+        .collect();
     if !name.is_empty() && !is_keyword(&name) {
         Some(name)
     } else {
@@ -816,7 +847,11 @@ fn indent_width(ws: &str) -> usize {
     ws.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
 }
 
-fn find_enclosing_function(lines: &[&str], code_starts: &[bool], from_line: usize) -> Option<String> {
+fn find_enclosing_function(
+    lines: &[&str],
+    code_starts: &[bool],
+    from_line: usize,
+) -> Option<String> {
     let mut min_indent = indent_width(leading_whitespace(lines[from_line]));
     if min_indent == 0 {
         return None;
@@ -901,8 +936,7 @@ fn find_statement_end(lines: &[&str], stmt_start: usize) -> usize {
     let mut brace = 0i32;
     let mut state = PyLexState::default();
 
-    for idx in stmt_start..lines.len() {
-        let line = lines[idx];
+    for (idx, line) in lines.iter().enumerate().skip(stmt_start) {
         let starts_in_code = state.is_code_start();
         if starts_in_code {
             let stripped = strip_line(line);
@@ -947,12 +981,11 @@ pub fn classify_batch_line(line: &str) -> Option<PyLineAction> {
     let trimmed = &line[indent_bytes..];
 
     // 1. Standalone `print("🚀 ~ ...", ...)`
-    if trimmed.starts_with("print(") {
-        if let Some((stmt_end, _)) = find_turbo_print_end(line, indent_bytes) {
-            if is_only_py_comment_and_ws(&line[stmt_end..]) {
-                return Some(PyLineAction::ActiveStandalone { indent_bytes });
-            }
-        }
+    if trimmed.starts_with("print(")
+        && let Some((stmt_end, _)) = find_turbo_print_end(line, indent_bytes)
+        && is_only_py_comment_and_ws(&line[stmt_end..])
+    {
+        return Some(PyLineAction::ActiveStandalone { indent_bytes });
     }
 
     // 2. Standalone `# print("🚀 ~ ...", ...)`
@@ -960,14 +993,18 @@ pub fn classify_batch_line(line: &str) -> Option<PyLineAction> {
         let after_ws = after_hash.trim_start_matches([' ', '\t']);
         let ws_len = after_hash.len() - after_ws.len();
         let call_start = indent_bytes + 1 + ws_len;
-        if let Some((stmt_end, _)) = find_turbo_print_end(line, call_start) {
-            if is_only_py_comment_and_ws(&line[stmt_end..]) {
-                let extra_space = if after_hash.starts_with(' ') { 1 } else { ws_len.min(1) };
-                return Some(PyLineAction::CommentedStandalone {
-                    hash_start: indent_bytes,
-                    hash_end: indent_bytes + 1 + extra_space,
-                });
-            }
+        if let Some((stmt_end, _)) = find_turbo_print_end(line, call_start)
+            && is_only_py_comment_and_ws(&line[stmt_end..])
+        {
+            let extra_space = if after_hash.starts_with(' ') {
+                1
+            } else {
+                ws_len.min(1)
+            };
+            return Some(PyLineAction::CommentedStandalone {
+                hash_start: indent_bytes,
+                hash_end: indent_bytes + 1 + extra_space,
+            });
         }
         return None;
     }
@@ -1031,26 +1068,27 @@ fn scan_inline_prints(line: &str) -> Vec<(usize, usize)> {
             continue;
         }
 
-        if at_stmt_boundary && line[i..].starts_with("print(") {
-            if let Some((stmt_end, has_semi)) = find_turbo_print_end(line, i) {
-                let tail = line[stmt_end..].trim_start_matches([' ', '\t']);
-                if has_semi || tail.is_empty() || tail.starts_with('#') {
-                    let ws_after = line[stmt_end..].len() - tail.len();
-                    let range = if !tail.is_empty() && !tail.starts_with('#') {
-                        (i, stmt_end + ws_after)
+        if at_stmt_boundary
+            && bytes[i..].starts_with(b"print(")
+            && let Some((stmt_end, has_semi)) = find_turbo_print_end(line, i)
+        {
+            let tail = line[stmt_end..].trim_start_matches([' ', '\t']);
+            if has_semi || tail.is_empty() || tail.starts_with('#') {
+                let ws_after = line[stmt_end..].len() - tail.len();
+                let range = if !tail.is_empty() && !tail.starts_with('#') {
+                    (i, stmt_end + ws_after)
+                } else {
+                    let before = line[..i].trim_end_matches([' ', '\t']);
+                    if !before.is_empty() {
+                        (before.len(), stmt_end)
                     } else {
-                        let before = line[..i].trim_end_matches([' ', '\t']);
-                        if !before.is_empty() {
-                            (before.len(), stmt_end)
-                        } else {
-                            (i, stmt_end + ws_after)
-                        }
-                    };
-                    deletes.push(range);
-                    i = stmt_end;
-                    at_stmt_boundary = has_semi;
-                    continue;
-                }
+                        (i, stmt_end + ws_after)
+                    }
+                };
+                deletes.push(range);
+                i = stmt_end;
+                at_stmt_boundary = has_semi;
+                continue;
             }
         }
 

@@ -23,9 +23,19 @@ pub(crate) const LOG_PREFIX: &str = "🚀 ~";
 pub struct TurboConsoleLog;
 
 impl Plugin for TurboConsoleLog {
-    fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
-        let editor = ctx.editor().ok_or("Turbo Console Log works on the focused editor")?;
-        if !matches!(id, "insert" | "comment-all" | "uncomment-all" | "delete-all") {
+    fn run_command(
+        &mut self,
+        id: &str,
+        ctx: &Invocation,
+        _arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let editor = ctx
+            .editor()
+            .ok_or("Turbo Console Log works on the focused editor")?;
+        if !matches!(
+            id,
+            "insert" | "comment-all" | "uncomment-all" | "delete-all"
+        ) {
             return Err(Error::NotFound(format!("command {id}")));
         }
         let Some(language) = lang::detect_language(&editor) else {

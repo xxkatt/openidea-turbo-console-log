@@ -9,8 +9,14 @@ use crate::text::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InsertAnchor {
     BeforeLine(usize),
-    InlineBefore { line: usize, col_byte: usize },
-    InlineAfterBrace { line: usize, col_byte: usize },
+    InlineBefore {
+        line: usize,
+        col_byte: usize,
+    },
+    InlineAfterBrace {
+        line: usize,
+        col_byte: usize,
+    },
     InlineAfterStmt {
         line: usize,
         col_byte: usize,
@@ -168,10 +174,11 @@ fn detect_same_line_block_body(
         match b {
             b'{' => stack.push(i),
             b'}' => {
-                if let Some(open) = stack.pop() {
-                    if open < col_byte && col_byte <= i {
-                        enclosing.push((open, i));
-                    }
+                if let Some(open) = stack.pop()
+                    && open < col_byte
+                    && col_byte <= i
+                {
+                    enclosing.push((open, i));
                 }
             }
             _ => {}
@@ -187,11 +194,12 @@ fn detect_same_line_block_body(
     // falling back to `find_enclosing_function`.
     let mut scope = None;
     for &(blk_open, _) in &enclosing {
-        if blk_open <= open && is_code_block_brace(lines, sel_line, blk_open, &stripped) {
-            if let Some(name) = function_name_for_brace(lines, sel_line, blk_open) {
-                scope = Some(name);
-                break;
-            }
+        if blk_open <= open
+            && is_code_block_brace(lines, sel_line, blk_open, &stripped)
+            && let Some(name) = function_name_for_brace(lines, sel_line, blk_open)
+        {
+            scope = Some(name);
+            break;
         }
     }
     if scope.is_none() {
@@ -305,8 +313,9 @@ fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripp
         return true;
     }
     // Characters/keywords that unambiguously introduce an expression (object literal), never a code block.
-    if before.ends_with(['(', '[', '=', ',', '?', '&', '|', '!', '+', '-', '*', '/', '%'])
-        || matches_trailing_keyword(before, "return")
+    if before.ends_with([
+        '(', '[', '=', ',', '?', '&', '|', '!', '+', '-', '*', '/', '%',
+    ]) || matches_trailing_keyword(before, "return")
         || matches_trailing_keyword(before, "throw")
         || matches_trailing_keyword(before, "case")
         || matches_trailing_keyword(before, "yield")
@@ -321,25 +330,22 @@ fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripp
     {
         return true;
     }
-    if before.ends_with(')') {
-        if let Some(open_paren) = find_matching_open_paren(before.as_bytes(), before.len() - 1) {
-            let before_paren = before[..open_paren].trim_end();
-            if matches_trailing_keyword(before_paren, "if")
-                || matches_trailing_keyword(before_paren, "for")
-                || matches_trailing_keyword(before_paren, "while")
-                || matches_trailing_keyword(before_paren, "catch")
-                || matches_trailing_keyword(before_paren, "with")
-                || matches_trailing_keyword(before_paren, "function")
-            {
-                return true;
-            }
+    if before.ends_with(')')
+        && let Some(open_paren) = find_matching_open_paren(before.as_bytes(), before.len() - 1)
+    {
+        let before_paren = before[..open_paren].trim_end();
+        if matches_trailing_keyword(before_paren, "if")
+            || matches_trailing_keyword(before_paren, "for")
+            || matches_trailing_keyword(before_paren, "while")
+            || matches_trailing_keyword(before_paren, "catch")
+            || matches_trailing_keyword(before_paren, "with")
+            || matches_trailing_keyword(before_paren, "function")
+        {
+            return true;
         }
     }
     // Check named function/method header (including TypeScript return types `: ReturnType` before `{`).
-    if function_name_for_brace(lines, line_idx, brace_col).is_some() {
-        return true;
-    }
-    false
+    function_name_for_brace(lines, line_idx, brace_col).is_some()
 }
 
 fn matches_trailing_keyword(s: &str, kw: &str) -> bool {
@@ -397,7 +403,9 @@ fn detect_callback_param_header(
             return None;
         }
         // Check if `{` immediately follows `=>` (allowing whitespace/newline).
-        if let Some((brace_line, brace_col)) = find_brace_immediately_after_arrow(lines, arrow_line, arrow_col) {
+        if let Some((brace_line, brace_col)) =
+            find_brace_immediately_after_arrow(lines, arrow_line, arrow_col)
+        {
             let header_indent = leading_whitespace(lines[sel_line]).to_owned();
             let scope = function_name_for_brace(lines, brace_line, brace_col)
                 .or_else(|| find_enclosing_function(lines, sel_line));
@@ -409,26 +417,35 @@ fn detect_callback_param_header(
     // 2. Anonymous `function(...) {` callback on the same line: e.g. `arr.forEach(function(item) { ... })`.
     let before = &stripped[..col_byte];
     if let Some(fn_pos) = before.rfind("function") {
-        let before_ok = fn_pos == 0 || !before[..fn_pos].chars().next_back().is_some_and(is_ident_char);
+        let before_ok = fn_pos == 0
+            || !before[..fn_pos]
+                .chars()
+                .next_back()
+                .is_some_and(is_ident_char);
         let after_fn = &stripped[fn_pos + "function".len()..];
         let after_ok = after_fn.is_empty() || !after_fn.chars().next().is_some_and(is_ident_char);
-        let after_star = after_fn.trim_start().strip_prefix('*').unwrap_or(after_fn).trim_start();
+        let after_star = after_fn
+            .trim_start()
+            .strip_prefix('*')
+            .unwrap_or(after_fn)
+            .trim_start();
         // Only treat truly anonymous `function(` here; named `function foo(` is handled by `detect_function_param_header`.
-        if before_ok && after_ok && after_star.starts_with('(') {
-            if let Some(rel_open) = after_fn.find('(') {
-                let open_paren = fn_pos + "function".len() + rel_open;
-                if col_byte > open_paren {
-                    if let Some(close_paren) = find_matching_close_paren(bytes, open_paren) {
-                        if col_byte <= close_paren {
-                            let rest = &stripped[close_paren + 1..];
-                            if let Some(rel_brace) = find_brace_after_return_type(rest) {
-                                let brace_col = close_paren + 1 + rel_brace;
-                                let header_indent = leading_whitespace(lines[sel_line]).to_owned();
-                                let scope = find_enclosing_function(lines, sel_line);
-                                return Some((sel_line, brace_col, header_indent, scope));
-                            }
-                        }
-                    }
+        if before_ok
+            && after_ok
+            && after_star.starts_with('(')
+            && let Some(rel_open) = after_fn.find('(')
+        {
+            let open_paren = fn_pos + "function".len() + rel_open;
+            if col_byte > open_paren
+                && let Some(close_paren) = find_matching_close_paren(bytes, open_paren)
+                && col_byte <= close_paren
+            {
+                let rest = &stripped[close_paren + 1..];
+                if let Some(rel_brace) = find_brace_after_return_type(rest) {
+                    let brace_col = close_paren + 1 + rel_brace;
+                    let header_indent = leading_whitespace(lines[sel_line]).to_owned();
+                    let scope = find_enclosing_function(lines, sel_line);
+                    return Some((sel_line, brace_col, header_indent, scope));
                 }
             }
         }
@@ -475,11 +492,19 @@ fn find_brace_after_return_type(rest: &str) -> Option<usize> {
     None
 }
 
-fn find_param_arrow_forward(lines: &[&str], sel_line: usize, col_byte: usize) -> Option<(usize, usize)> {
+fn find_param_arrow_forward(
+    lines: &[&str],
+    sel_line: usize,
+    col_byte: usize,
+) -> Option<(usize, usize)> {
     let max_fwd = (sel_line + 4).min(lines.len().saturating_sub(1));
-    for idx in sel_line..=max_fwd {
-        let stripped = strip_line_strings_and_comments(lines[idx]);
-        let start = if idx == sel_line { col_byte.min(stripped.len()) } else { 0 };
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(sel_line) {
+        let stripped = strip_line_strings_and_comments(line);
+        let start = if idx == sel_line {
+            col_byte.min(stripped.len())
+        } else {
+            0
+        };
         let slice = &stripped[start..];
         let bytes = slice.as_bytes();
         let mut i = 0;
@@ -502,8 +527,8 @@ fn find_brace_immediately_after_arrow(
     arrow_col: usize,
 ) -> Option<(usize, usize)> {
     let max_fwd = (arrow_line + 2).min(lines.len().saturating_sub(1));
-    for idx in arrow_line..=max_fwd {
-        let stripped = strip_line_strings_and_comments(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(arrow_line) {
+        let stripped = strip_line_strings_and_comments(line);
         let start = if idx == arrow_line {
             (arrow_col + 2).min(stripped.len())
         } else {
@@ -543,7 +568,11 @@ fn cursor_is_in_arrow_params(
             } else {
                 stripped.len()
             };
-            let start = if idx == sel_line { col_byte.min(end) } else { 0 };
+            let start = if idx == sel_line {
+                col_byte.min(end)
+            } else {
+                0
+            };
             for b in stripped[start..end].bytes().rev() {
                 match b {
                     b')' => parens += 1,
@@ -587,12 +616,11 @@ fn is_cursor_in_expression_arrow(lines: &[&str], sel_line: usize, col_byte: usiz
 
     // 1. Cursor is BEFORE an expression-body `=>`, inside its parameter list:
     //    e.g. `const f = (value) => value + 1` (cursor on `value` param) or `arr.map(row => row.id)` (cursor on `row`).
-    if let Some((arrow_line, arrow_col)) = find_param_arrow_forward(lines, sel_line, col) {
-        if find_brace_immediately_after_arrow(lines, arrow_line, arrow_col).is_none()
-            && cursor_is_in_arrow_params(lines, sel_line, col, arrow_line, arrow_col)
-        {
-            return true;
-        }
+    if let Some((arrow_line, arrow_col)) = find_param_arrow_forward(lines, sel_line, col)
+        && find_brace_immediately_after_arrow(lines, arrow_line, arrow_col).is_none()
+        && cursor_is_in_arrow_params(lines, sel_line, col, arrow_line, arrow_col)
+    {
+        return true;
     }
 
     // 2. Cursor is AFTER an expression-body `=>` on the same line:
@@ -657,8 +685,8 @@ fn detect_function_param_header(
     let mut brace_line = None;
     let mut brace_col_byte = 0usize;
 
-    for idx in sel_line..=max_fwd {
-        let stripped = strip_line_strings_and_comments(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(sel_line) {
+        let stripped = strip_line_strings_and_comments(line);
         if let Some(pos) = find_body_open_brace(&stripped) {
             if idx == sel_line && col_byte > pos {
                 return None;
@@ -786,8 +814,8 @@ fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usi
 
     let max_fwd = (stmt_start + 6).min(lines.len().saturating_sub(1));
     let mut parens = 0i32;
-    for idx in stmt_start..=max_fwd {
-        let stripped = strip_line_strings_and_comments(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(stmt_start) {
+        let stripped = strip_line_strings_and_comments(line);
         for (byte_idx, ch) in stripped.char_indices() {
             match ch {
                 '(' => parens += 1,
@@ -843,7 +871,8 @@ fn find_statement_start(lines: &[&str], sel_line: usize) -> usize {
         }
 
         if line_brace > 0 {
-            let is_arrow_or_fn = t.contains("=>") || parse_function_name(t.trim_end_matches('{')).is_some();
+            let is_arrow_or_fn =
+                t.contains("=>") || parse_function_name(t.trim_end_matches('{')).is_some();
             let is_destructure = [
                 "const ",
                 "let ",
@@ -853,7 +882,10 @@ fn find_statement_start(lines: &[&str], sel_line: usize) -> usize {
                 "export var ",
             ]
             .iter()
-            .any(|kw| t.strip_prefix(kw).is_some_and(|r| r.trim_start().starts_with('{')));
+            .any(|kw| {
+                t.strip_prefix(kw)
+                    .is_some_and(|r| r.trim_start().starts_with('{'))
+            });
             let is_stmt_brace = !is_arrow_or_fn
                 && (is_destructure
                     || t.ends_with("= {")
@@ -954,10 +986,20 @@ fn find_enclosing_function(lines: &[&str], from_line: usize) -> Option<String> {
     None
 }
 
-fn collect_header_text(lines: &[&str], start_line: usize, brace_line: usize, brace_col: usize) -> String {
+fn collect_header_text(
+    lines: &[&str],
+    start_line: usize,
+    brace_line: usize,
+    brace_col: usize,
+) -> String {
     let mut out = String::new();
-    for idx in start_line..=brace_line {
-        let stripped = strip_line_strings_and_comments(lines[idx]);
+    for (idx, line) in lines
+        .iter()
+        .enumerate()
+        .take(brace_line + 1)
+        .skip(start_line)
+    {
+        let stripped = strip_line_strings_and_comments(line);
         let part = if idx == brace_line {
             &stripped[..brace_col.min(stripped.len())]
         } else {
@@ -985,10 +1027,10 @@ fn parse_function_name(header: &str) -> Option<String> {
         return Some(name);
     }
 
-    if h.ends_with("=>") || h.contains("function") {
-        if let Some(name) = parse_assigned_fn_name(h) {
-            return Some(name);
-        }
+    if (h.ends_with("=>") || h.contains("function"))
+        && let Some(name) = parse_assigned_fn_name(h)
+    {
+        return Some(name);
     }
 
     if let Some(name) = parse_method_name(h) {
@@ -1005,7 +1047,11 @@ fn parse_function_keyword_name(h: &str) -> Option<String> {
         let after = &search[pos + "function".len()..];
         let after_ok = after.is_empty() || !after.chars().next().is_some_and(is_ident_char);
         if before_ok && after_ok {
-            let rest = after.trim_start().strip_prefix('*').unwrap_or(after).trim_start();
+            let rest = after
+                .trim_start()
+                .strip_prefix('*')
+                .unwrap_or(after)
+                .trim_start();
             let name: String = rest.chars().take_while(|c| is_ident_char(*c)).collect();
             if !name.is_empty() && !is_js_keyword(&name) {
                 return Some(name);
@@ -1026,16 +1072,21 @@ fn parse_assigned_fn_name(h: &str) -> Option<String> {
 
     for kw in ["const ", "let ", "var "] {
         if let Some(after) = trimmed.strip_prefix(kw) {
-            let name: String = after.trim_start().chars().take_while(|c| is_ident_char(*c)).collect();
+            let name: String = after
+                .trim_start()
+                .chars()
+                .take_while(|c| is_ident_char(*c))
+                .collect();
             if !name.is_empty() && !is_js_keyword(&name) {
                 // Ensure the `=>` or `function` is directly assigned to this variable, not inside a call like `const x = arr.map(() =>`.
                 let after_name = after.trim_start()[name.len()..].trim_start();
-                if let Some(eq_idx) = after_name.find('=') {
-                    if !after_name[eq_idx..].starts_with("==") && !after_name[eq_idx..].starts_with("=>") {
-                        let rhs = after_name[eq_idx + 1..].trim_start();
-                        if rhs_is_direct_function(rhs) {
-                            return Some(name);
-                        }
+                if let Some(eq_idx) = after_name.find('=')
+                    && !after_name[eq_idx..].starts_with("==")
+                    && !after_name[eq_idx..].starts_with("=>")
+                {
+                    let rhs = after_name[eq_idx + 1..].trim_start();
+                    if rhs_is_direct_function(rhs) {
+                        return Some(name);
                     }
                 }
             }

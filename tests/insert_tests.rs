@@ -64,7 +64,8 @@ function handleSubmit(genParams: Record<string, any>) {
 #[test]
 fn inserts_inside_single_line_function_on_param_and_body_value() {
     let src = "function f(value) { return value; }\n";
-    let expected = "function f(value) { console.log(\"🚀 ~ f ~ value: \", value); return value; }\n";
+    let expected =
+        "function f(value) { console.log(\"🚀 ~ f ~ value: \", value); return value; }\n";
 
     // Cursor on parameter `value` (col 13)
     assert_eq!(run("insert", src, &[(0, 13, 0, 13)]), expected);
@@ -116,7 +117,8 @@ fn inserts_inside_single_line_multi_statement_function_body() {
 #[test]
 fn inserts_inside_single_line_arrow_and_control_block() {
     let arrow = "const f = (value) => { return value; };\n";
-    let expected = "const f = (value) => { console.log(\"🚀 ~ f ~ value: \", value); return value; };\n";
+    let expected =
+        "const f = (value) => { console.log(\"🚀 ~ f ~ value: \", value); return value; };\n";
     assert_eq!(run("insert", arrow, &[(0, 13, 0, 13)]), expected);
     assert_eq!(run("insert", arrow, &[(0, 32, 0, 32)]), expected);
 
@@ -211,8 +213,14 @@ console.log(\"🚀 ~ f: \", f);
     );
 
     let obj_expr_arrow = "const f = (value) => ({ value });\n";
-    assert_eq!(run("insert", obj_expr_arrow, &[(0, 12, 0, 12)]), obj_expr_arrow);
-    assert_eq!(run("insert", obj_expr_arrow, &[(0, 25, 0, 25)]), obj_expr_arrow);
+    assert_eq!(
+        run("insert", obj_expr_arrow, &[(0, 12, 0, 12)]),
+        obj_expr_arrow
+    );
+    assert_eq!(
+        run("insert", obj_expr_arrow, &[(0, 25, 0, 25)]),
+        obj_expr_arrow
+    );
 
     let map_expr = "const ids = list.map(row => row.id);\n";
     assert_eq!(run("insert", map_expr, &[(0, 22, 0, 22)]), map_expr);

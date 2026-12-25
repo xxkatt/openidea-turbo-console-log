@@ -102,12 +102,12 @@ impl JsLexState {
                     i += 2;
                 }
                 b'/' => {
-                    if self.can_start_regex {
-                        if let Some(end) = scan_regex_literal_end(bytes, i) {
-                            i = end;
-                            self.can_start_regex = false;
-                            continue;
-                        }
+                    if self.can_start_regex
+                        && let Some(end) = scan_regex_literal_end(bytes, i)
+                    {
+                        i = end;
+                        self.can_start_regex = false;
+                        continue;
                     }
                     self.can_start_regex = true;
                     i += 1;
@@ -151,7 +151,9 @@ impl JsLexState {
                 }
                 b if b.is_ascii_digit() => {
                     while i < bytes.len()
-                        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+                        && (bytes[i].is_ascii_alphanumeric()
+                            || bytes[i] == b'.'
+                            || bytes[i] == b'_')
                     {
                         i += 1;
                     }
@@ -238,10 +240,15 @@ pub fn is_vue_sfc(editor: &TextEditor, lines: &[&str]) -> bool {
     if editor.language().eq_ignore_ascii_case("vue") || editor.path().ends_with(".vue") {
         return true;
     }
-    lines.iter().find(|l| !l.trim().is_empty()).is_some_and(|first| {
-        let t = first.trim_start();
-        is_vue_root_tag(t, "template") || is_vue_root_tag(t, "script") || is_vue_root_tag(t, "style")
-    })
+    lines
+        .iter()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|first| {
+            let t = first.trim_start();
+            is_vue_root_tag(t, "template")
+                || is_vue_root_tag(t, "script")
+                || is_vue_root_tag(t, "style")
+        })
 }
 
 fn is_closing_script_tag(trimmed: &str) -> bool {

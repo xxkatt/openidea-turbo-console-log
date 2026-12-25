@@ -1,9 +1,9 @@
 //! Shared helpers for brace-based C-style languages (Java, Go, Rust):
 //! variable extraction, statement/brace scanning, single-line block handling,
-//! and batch log classification (`//` and `/* */`).
+//! and Rust raw-string / char-literal scanning utilities.
 
-use openidea_plugin::text::offset;
 use openidea_plugin::Range;
+use openidea_plugin::text::offset;
 
 use crate::placement::InsertAnchor;
 use crate::text::utf16_col_to_byte;
@@ -33,6 +33,9 @@ pub fn extract_variable(
         let start = offset(text, sel.start)?;
         let end = offset(text, sel.end)?;
         let raw = text.get(start.min(end)..end.max(start))?.trim();
+        if raw.contains(['\n', '\r']) {
+            return None;
+        }
         if !raw.is_empty() {
             return Some(raw.to_owned());
         }
@@ -203,8 +206,8 @@ pub fn find_body_open_brace(stripped: &str) -> Option<usize> {
 
 pub fn find_matching_open_paren(bytes: &[u8], close_idx: usize) -> Option<usize> {
     let mut depth = 0i32;
-    for i in (0..=close_idx).rev() {
-        match bytes[i] {
+    for (i, &b) in bytes[..=close_idx].iter().enumerate().rev() {
+        match b {
             b')' => depth += 1,
             b'(' => {
                 depth -= 1;
@@ -226,8 +229,13 @@ pub fn collect_header_text(
     strip_line: fn(&str) -> String,
 ) -> String {
     let mut out = String::new();
-    for idx in start_line..=brace_line {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines
+        .iter()
+        .enumerate()
+        .take(brace_line + 1)
+        .skip(start_line)
+    {
+        let stripped = strip_line(line);
         let part = if idx == brace_line {
             &stripped[..brace_col.min(stripped.len())]
         } else {
@@ -298,8 +306,8 @@ pub fn split_inline_statements(stripped: &str, from: usize, to: usize) -> Vec<In
     let mut depth_brace = 0i32;
     let mut depth_bracket = 0i32;
 
-    for i in from..to {
-        match bytes[i] {
+    for (i, &b) in bytes[..to].iter().enumerate().skip(from) {
+        match b {
             b'(' => depth_paren += 1,
             b')' => depth_paren -= 1,
             b'{' => depth_brace += 1,
@@ -361,10 +369,11 @@ pub fn detect_same_line_block_body(
         match b {
             b'{' => stack.push(i),
             b'}' => {
-                if let Some(open) = stack.pop() {
-                    if open < col_byte && col_byte <= i {
-                        enclosing.push((open, i));
-                    }
+                if let Some(open) = stack.pop()
+                    && open < col_byte
+                    && col_byte <= i
+                {
+                    enclosing.push((open, i));
                 }
             }
             _ => {}
@@ -377,11 +386,12 @@ pub fn detect_same_line_block_body(
 
     let mut scope = None;
     for &(blk_open, _) in &enclosing {
-        if blk_open <= open && is_block_brace(lines, sel_line, blk_open, &stripped) {
-            if let Some(name) = fn_name_for_brace(lines, sel_line, blk_open) {
-                scope = Some(name);
-                break;
-            }
+        if blk_open <= open
+            && is_block_brace(lines, sel_line, blk_open, &stripped)
+            && let Some(name) = fn_name_for_brace(lines, sel_line, blk_open)
+        {
+            scope = Some(name);
+            break;
         }
     }
     if scope.is_none() {
@@ -510,8 +520,8 @@ pub fn find_statement_end(
     let mut braces = 0i32;
     let mut brackets = 0i32;
 
-    for idx in stmt_start..lines.len() {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().skip(stmt_start) {
+        let stripped = strip_line(line);
         for ch in stripped.chars() {
             match ch {
                 '(' => parens += 1,
@@ -538,510 +548,6 @@ pub fn find_statement_end(
 }
 
 // ---------------------------------------------------------------------------
-// Batch classification for C-style languages (`//` and `/* */`)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CStyleBatchMode {
-    Java,
-    Go,
-    Rust,
-}
-
-#[derive(Debug)]
-pub enum CStyleInlineHit {
-    Active {
-        stmt_start: usize,
-        stmt_end: usize,
-        delete_start: usize,
-        delete_end: usize,
-    },
-    BlockCommented {
-        comment_start: usize,
-        comment_end: usize,
-        inner_start: usize,
-        inner_end: usize,
-        delete_start: usize,
-        delete_end: usize,
-    },
-}
-
-pub enum CStyleLineAction {
-    ActiveStandalone { indent_bytes: usize },
-    CommentedLineStandalone {
-        slash_start_bytes: usize,
-        slash_end_bytes: usize,
-    },
-    BlockCommentedStandalone {
-        comment_start: usize,
-        comment_end: usize,
-        inner_start: usize,
-        inner_end: usize,
-    },
-    InlineHits(Vec<CStyleInlineHit>),
-}
-
-pub fn classify_batch_line(
-    line: &str,
-    call_prefix: &str,
-    mode: CStyleBatchMode,
-) -> Option<CStyleLineAction> {
-    let indent_bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let trimmed = &line[indent_bytes..];
-
-    // 1. Standalone active log line.
-    if trimmed.starts_with(call_prefix) {
-        if let Some((stmt_end, _)) = find_turbo_call_end(line, indent_bytes, call_prefix, mode) {
-            if is_only_same_line_comments_and_ws(&line[stmt_end..], mode) {
-                return Some(CStyleLineAction::ActiveStandalone { indent_bytes });
-            }
-        }
-    }
-
-    // 2. Standalone `// <log>` line.
-    if let Some(after_slashes) = trimmed.strip_prefix("//") {
-        let after_ws = after_slashes.trim_start_matches([' ', '\t']);
-        let ws_len = after_slashes.len() - after_ws.len();
-        let call_start = indent_bytes + 2 + ws_len;
-        if let Some((stmt_end, _)) = find_turbo_call_end(line, call_start, call_prefix, mode) {
-            if is_only_same_line_comments_and_ws(&line[stmt_end..], mode) {
-                let extra_space = if after_slashes.starts_with(' ') { 1 } else { ws_len.min(1) };
-                return Some(CStyleLineAction::CommentedLineStandalone {
-                    slash_start_bytes: indent_bytes,
-                    slash_end_bytes: indent_bytes + 2 + extra_space,
-                });
-            }
-        }
-        return None;
-    }
-
-    // 3. Standalone `/* <log> */` line.
-    if trimmed.starts_with("/*") {
-        if let Some((comment_end, inner_start, inner_end, _)) =
-            parse_block_comment_log(line, indent_bytes, call_prefix, mode)
-        {
-            if is_only_same_line_comments_and_ws(&line[comment_end..], mode) {
-                return Some(CStyleLineAction::BlockCommentedStandalone {
-                    comment_start: indent_bytes,
-                    comment_end,
-                    inner_start,
-                    inner_end,
-                });
-            }
-        }
-    }
-
-    // 4. Inline logs on a line containing other code.
-    let hits = scan_inline_logs(line, call_prefix, mode);
-    if hits.is_empty() {
-        None
-    } else {
-        Some(CStyleLineAction::InlineHits(hits))
-    }
-}
-
-fn scan_inline_logs(line: &str, call_prefix: &str, mode: CStyleBatchMode) -> Vec<CStyleInlineHit> {
-    let bytes = line.as_bytes();
-    let mut hits = Vec::new();
-    let mut i = 0;
-    let mut at_stmt_boundary = true;
-    let mut block_comment_depth = 0usize;
-    let mut in_double_quote = false;
-    let mut in_single_quote = false;
-    let mut in_backtick = false;
-    let mut rust_raw_hashes: Option<usize> = None;
-
-    while i < bytes.len() {
-        if block_comment_depth > 0 {
-            if mode == CStyleBatchMode::Rust && bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-                block_comment_depth += 1;
-                i += 2;
-            } else if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                block_comment_depth -= 1;
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-
-        if let Some(hashes) = rust_raw_hashes {
-            if bytes[i] == b'"' && has_n_hashes(bytes, i + 1, hashes) {
-                rust_raw_hashes = None;
-                i += 1 + hashes;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-
-        if in_backtick {
-            if bytes[i] == b'`' {
-                in_backtick = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if in_double_quote {
-            if bytes[i] == b'\\' {
-                i += if i + 1 < bytes.len() { 2 } else { 1 };
-                continue;
-            }
-            if bytes[i] == b'"' {
-                in_double_quote = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if in_single_quote {
-            if bytes[i] == b'\\' {
-                i += if i + 1 < bytes.len() { 2 } else { 1 };
-                continue;
-            }
-            if bytes[i] == b'\'' {
-                in_single_quote = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if matches!(bytes[i], b' ' | b'\t' | b'\r') {
-            i += 1;
-            continue;
-        }
-
-        if at_stmt_boundary && line[i..].starts_with(call_prefix) {
-            if let Some((stmt_end, has_semicolon)) = find_turbo_call_end(line, i, call_prefix, mode) {
-                let tail_ok = is_followed_by_close_brace_or_end(&line[stmt_end..]);
-                if has_semicolon || tail_ok {
-                    let (delete_start, delete_end) = compute_inline_delete_range(line, i, stmt_end);
-                    hits.push(CStyleInlineHit::Active {
-                        stmt_start: i,
-                        stmt_end,
-                        delete_start,
-                        delete_end,
-                    });
-                    i = stmt_end;
-                    at_stmt_boundary = has_semicolon;
-                    continue;
-                }
-            }
-        }
-
-        if at_stmt_boundary && line[i..].starts_with("/*") {
-            if let Some((comment_end, inner_start, inner_end, has_semicolon)) =
-                parse_block_comment_log(line, i, call_prefix, mode)
-            {
-                let tail_ok = is_followed_by_close_brace_or_end(&line[comment_end..]);
-                if has_semicolon || tail_ok {
-                    let (delete_start, delete_end) =
-                        compute_inline_delete_range(line, i, comment_end);
-                    hits.push(CStyleInlineHit::BlockCommented {
-                        comment_start: i,
-                        comment_end,
-                        inner_start,
-                        inner_end,
-                        delete_start,
-                        delete_end,
-                    });
-                    i = comment_end;
-                    at_stmt_boundary = true;
-                    continue;
-                }
-            }
-        }
-
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            break;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            block_comment_depth = 1;
-            i += 2;
-            continue;
-        }
-        if mode == CStyleBatchMode::Rust {
-            if let Some((hashes, next_i)) = try_start_rust_raw_string(bytes, i) {
-                rust_raw_hashes = Some(hashes);
-                at_stmt_boundary = false;
-                i = next_i;
-                continue;
-            }
-            if bytes[i] == b'\'' {
-                if let Some(end) = scan_rust_char_literal_end(line, i) {
-                    at_stmt_boundary = false;
-                    i = end;
-                    continue;
-                }
-                // Lifetime token like `'a`
-                at_stmt_boundary = false;
-                i += 1;
-                continue;
-            }
-        }
-        if mode == CStyleBatchMode::Go && bytes[i] == b'`' {
-            in_backtick = true;
-            at_stmt_boundary = false;
-            i += 1;
-            continue;
-        }
-        match bytes[i] {
-            b'"' => {
-                in_double_quote = true;
-                at_stmt_boundary = false;
-                i += 1;
-            }
-            b'\'' => {
-                in_single_quote = true;
-                at_stmt_boundary = false;
-                i += 1;
-            }
-            b'{' | b'}' | b';' => {
-                at_stmt_boundary = true;
-                i += 1;
-            }
-            _ => {
-                at_stmt_boundary = false;
-                i += 1;
-            }
-        }
-    }
-
-    hits
-}
-
-fn find_turbo_call_end(
-    line: &str,
-    call_start: usize,
-    call_prefix: &str,
-    mode: CStyleBatchMode,
-) -> Option<(usize, bool)> {
-    let rest = line.get(call_start..)?.strip_prefix(call_prefix)?;
-    let arg_trimmed = rest.trim_start();
-    let matches_prefix = arg_trimmed.starts_with("\"🚀 ~")
-        || (mode == CStyleBatchMode::Go && arg_trimmed.starts_with("`🚀 ~"))
-        || (mode == CStyleBatchMode::Rust && arg_trimmed.starts_with("r\"🚀 ~"));
-    if !matches_prefix {
-        return None;
-    }
-
-    let bytes = line.as_bytes();
-    let mut i = call_start + call_prefix.len();
-    let mut paren_depth = 1usize;
-    let mut in_double = false;
-    let mut in_single = false;
-    let mut in_backtick = false;
-    let mut rust_raw_hashes: Option<usize> = None;
-    let mut block_comment_depth = 0usize;
-
-    while i < bytes.len() {
-        if block_comment_depth > 0 {
-            if mode == CStyleBatchMode::Rust && bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-                block_comment_depth += 1;
-                i += 2;
-            } else if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                block_comment_depth -= 1;
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if let Some(hashes) = rust_raw_hashes {
-            if bytes[i] == b'"' && has_n_hashes(bytes, i + 1, hashes) {
-                rust_raw_hashes = None;
-                i += 1 + hashes;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if in_backtick {
-            if bytes[i] == b'`' {
-                in_backtick = false;
-            }
-            i += 1;
-            continue;
-        }
-        if in_double {
-            if bytes[i] == b'\\' {
-                if i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                return None;
-            }
-            if bytes[i] == b'"' {
-                in_double = false;
-            }
-            i += 1;
-            continue;
-        }
-        if in_single {
-            if bytes[i] == b'\\' {
-                if i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                return None;
-            }
-            if bytes[i] == b'\'' {
-                in_single = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            return None;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            block_comment_depth = 1;
-            i += 2;
-            continue;
-        }
-        if mode == CStyleBatchMode::Rust {
-            if let Some((hashes, next_i)) = try_start_rust_raw_string(bytes, i) {
-                rust_raw_hashes = Some(hashes);
-                i = next_i;
-                continue;
-            }
-            if bytes[i] == b'\'' {
-                if let Some(end) = scan_rust_char_literal_end(line, i) {
-                    i = end;
-                    continue;
-                }
-                i += 1;
-                continue;
-            }
-        }
-        if mode == CStyleBatchMode::Go && bytes[i] == b'`' {
-            in_backtick = true;
-            i += 1;
-            continue;
-        }
-        match bytes[i] {
-            b'"' => {
-                in_double = true;
-                i += 1;
-            }
-            b'\'' => {
-                in_single = true;
-                i += 1;
-            }
-            b'(' => {
-                paren_depth += 1;
-                i += 1;
-            }
-            b')' => {
-                paren_depth -= 1;
-                if paren_depth == 0 {
-                    let close_end = i + 1;
-                    let after_ws = line[close_end..].trim_start_matches([' ', '\t']);
-                    let ws_len = line[close_end..].len() - after_ws.len();
-                    if after_ws.starts_with(';') {
-                        return Some((close_end + ws_len + 1, true));
-                    }
-                    return Some((close_end, false));
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-
-    None
-}
-
-fn parse_block_comment_log(
-    line: &str,
-    comment_start: usize,
-    call_prefix: &str,
-    mode: CStyleBatchMode,
-) -> Option<(usize, usize, usize, bool)> {
-    let after_open = line.get(comment_start..)?.strip_prefix("/*")?;
-    let rel_close = after_open.find("*/")?;
-    let comment_end = comment_start + 2 + rel_close + 2;
-    let interior = &after_open[..rel_close];
-    let inner_lead = interior.len() - interior.trim_start_matches([' ', '\t']).len();
-    let inner_trimmed = interior[inner_lead..].trim_end_matches([' ', '\t']);
-    let (stmt_end, has_semicolon) = find_turbo_call_end(inner_trimmed, 0, call_prefix, mode)?;
-    if stmt_end != inner_trimmed.len() {
-        return None;
-    }
-    let inner_start = comment_start + 2 + inner_lead;
-    let inner_end = inner_start + inner_trimmed.len();
-    Some((comment_end, inner_start, inner_end, has_semicolon))
-}
-
-fn is_only_same_line_comments_and_ws(mut s: &str, mode: CStyleBatchMode) -> bool {
-    loop {
-        s = s.trim_start_matches([' ', '\t']);
-        if s.is_empty() || s.starts_with("//") {
-            return true;
-        }
-        if s.starts_with("/*") {
-            let Some(end) = find_block_comment_end(s, mode == CStyleBatchMode::Rust) else {
-                return false;
-            };
-            s = &s[end..];
-            continue;
-        }
-        return false;
-    }
-}
-
-fn find_block_comment_end(s: &str, nested: bool) -> Option<usize> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 2 || bytes[0] != b'/' || bytes[1] != b'*' {
-        return None;
-    }
-    let mut depth = 1usize;
-    let mut i = 2;
-    while i + 1 < bytes.len() {
-        if nested && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            depth += 1;
-            i += 2;
-        } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            depth -= 1;
-            i += 2;
-            if depth == 0 {
-                return Some(i);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-fn is_followed_by_close_brace_or_end(tail: &str) -> bool {
-    let t = tail.trim_start_matches([' ', '\t']);
-    t.is_empty() || t.starts_with('}') || t.starts_with("//")
-}
-
-fn compute_inline_delete_range(line: &str, item_start: usize, item_end: usize) -> (usize, usize) {
-    let ws_after = line[item_end..].len() - line[item_end..].trim_start_matches([' ', '\t']).len();
-    let after_trimmed = &line[item_end + ws_after..];
-
-    if !after_trimmed.is_empty() && !after_trimmed.starts_with('}') {
-        return (item_start, item_end + ws_after);
-    }
-
-    let before = &line[..item_start];
-    let before_non_ws = before.trim_end_matches([' ', '\t']);
-    if !before_non_ws.is_empty() {
-        if before_non_ws.ends_with('{') && after_trimmed.starts_with('}') {
-            return (before_non_ws.len(), item_end + ws_after);
-        }
-        return (before_non_ws.len(), item_end);
-    }
-
-    (item_start, item_end + ws_after)
-}
-
-// ---------------------------------------------------------------------------
 // Shared Rust raw-string & char-literal helpers (used by both lexer & batch)
 // ---------------------------------------------------------------------------
 
@@ -1061,7 +567,7 @@ pub fn try_start_rust_raw_string(bytes: &[u8], i: usize) -> Option<(usize, usize
     }
     let r_pos = if bytes[i] == b'r' {
         i
-    } else if (bytes[i] == b'b' || bytes[i] == b'c') && i + 1 < bytes.len() && bytes[i + 1] == b'r' {
+    } else if (bytes[i] == b'b' || bytes[i] == b'c') && bytes.get(i + 1) == Some(&b'r') {
         i + 1
     } else {
         return None;
@@ -1072,7 +578,7 @@ pub fn try_start_rust_raw_string(bytes: &[u8], i: usize) -> Option<(usize, usize
         hashes += 1;
         j += 1;
     }
-    if j < bytes.len() && bytes[j] == b'"' {
+    if bytes.get(j) == Some(&b'"') {
         Some((hashes, j + 1))
     } else {
         None
@@ -1091,7 +597,6 @@ pub fn scan_rust_char_literal_end(line: &str, quote_idx: usize) -> Option<usize>
         return None;
     }
     if bytes[after] == b'\\' {
-        // Escaped char literal: scan until closing `'` on this line (max ~12 bytes for `\u{10FFFF}'`).
         let mut j = after + 1;
         if j >= bytes.len() {
             return None;
@@ -1119,14 +624,12 @@ pub fn scan_rust_char_literal_end(line: &str, quote_idx: usize) -> Option<usize>
             }
             return None;
         }
-        // Single-char escape: `\'`, `\"`, `\\`, `\n`, `\r`, `\t`, `\0`
         if bytes.get(j + 1) == Some(&b'\'') {
             return Some(j + 2);
         }
         return None;
     }
 
-    // Single non-quote, non-newline UTF-8 char followed immediately by `'`.
     let ch = line[after..].chars().next()?;
     if ch == '\'' || ch == '\n' || ch == '\r' {
         return None;

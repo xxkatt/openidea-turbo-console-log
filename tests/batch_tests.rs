@@ -120,8 +120,14 @@ fn skips_chained_or_trailing_line_comment_mixed_statements() {
     assert_eq!(run("comment-all", chained, &[(0, 0, 0, 0)]), chained);
 
     let commented_mixed = "// console.log(\"🚀 ~ value: \", value); kept += value;\n";
-    assert_eq!(run("uncomment-all", commented_mixed, &[(0, 0, 0, 0)]), commented_mixed);
-    assert_eq!(run("delete-all", commented_mixed, &[(0, 0, 0, 0)]), commented_mixed);
+    assert_eq!(
+        run("uncomment-all", commented_mixed, &[(0, 0, 0, 0)]),
+        commented_mixed
+    );
+    assert_eq!(
+        run("delete-all", commented_mixed, &[(0, 0, 0, 0)]),
+        commented_mixed
+    );
 }
 
 #[test]
@@ -193,7 +199,13 @@ const msg = `${(() => {
 })()}`;
 </script>
 ";
-    let deleted = run_with("/project/App.vue", "vue", "delete-all", vue, &[(0, 0, 0, 0)]);
+    let deleted = run_with(
+        "/project/App.vue",
+        "vue",
+        "delete-all",
+        vue,
+        &[(0, 0, 0, 0)],
+    );
     assert_eq!(
         deleted,
         "\

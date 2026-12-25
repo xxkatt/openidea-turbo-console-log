@@ -251,7 +251,11 @@ fn extract_declared_var(line: &str) -> Option<String> {
     if let Some(idx) = trimmed.find(":=") {
         let lhs = trimmed[..idx].trim();
         let first = lhs.split(',').next().unwrap_or("").trim();
-        if !first.is_empty() && first != "_" && first.chars().all(is_ident_char) && !is_keyword(first) {
+        if !first.is_empty()
+            && first != "_"
+            && first.chars().all(is_ident_char)
+            && !is_keyword(first)
+        {
             return Some(first.to_owned());
         }
     }
@@ -346,7 +350,8 @@ pub fn resolve_placement(
 
     // 4. Enclosing function & statement start.
     let scope = enclosing_fn(lines, code_starts, sel_line);
-    let stmt_start = cstyle::find_statement_start(lines, code_starts, sel_line, strip_line, is_stmt_brace_line);
+    let stmt_start =
+        cstyle::find_statement_start(lines, code_starts, sel_line, strip_line, is_stmt_brace_line);
     let stmt_indent = leading_whitespace(lines[stmt_start]).to_owned();
     let start_stripped = strip_line(lines[stmt_start]);
     let trimmed_start = start_stripped.trim();
@@ -385,7 +390,13 @@ pub fn resolve_placement(
     }
 
     // 9. Normal or multi-line statement.
-    let end_line = cstyle::find_statement_end(lines, code_starts, stmt_start, strip_line, continues_next_line);
+    let end_line = cstyle::find_statement_end(
+        lines,
+        code_starts,
+        stmt_start,
+        strip_line,
+        continues_next_line,
+    );
     Some((InsertAnchor::AfterLine(end_line), stmt_indent, scope))
 }
 
@@ -511,7 +522,10 @@ fn parse_func_name(header: &str) -> Option<String> {
             after_func
         };
 
-        let name: String = name_part.chars().take_while(|c| is_ident_char(*c)).collect();
+        let name: String = name_part
+            .chars()
+            .take_while(|c| is_ident_char(*c))
+            .collect();
         if !name.is_empty() && !is_keyword(&name) {
             return Some(name);
         }
@@ -533,10 +547,10 @@ fn parse_func_name(header: &str) -> Option<String> {
                 }
             })
             .map(str::trim_start);
-        if let Some(rhs) = rhs {
-            if rhs.starts_with("func(") || rhs.starts_with("func (") {
-                return Some(ident);
-            }
+        if let Some(rhs) = rhs
+            && (rhs.starts_with("func(") || rhs.starts_with("func ("))
+        {
+            return Some(ident);
         }
     }
 
@@ -571,14 +585,20 @@ fn detect_anon_func_param_header(
     let col = col_byte.min(bytes.len());
     let before = &stripped[..col];
     let fn_pos = before.rfind("func")?;
-    let before_ok = fn_pos == 0 || !before[..fn_pos].chars().next_back().is_some_and(is_ident_char);
+    let before_ok = fn_pos == 0
+        || !before[..fn_pos]
+            .chars()
+            .next_back()
+            .is_some_and(is_ident_char);
     let after_fn = &stripped[fn_pos + 4..];
     let after_ok = after_fn.is_empty() || !after_fn.chars().next().is_some_and(is_ident_char);
     if !before_ok || !after_ok || !after_fn.trim_start().starts_with('(') {
         return None;
     }
     // Reject top-level `func (r *Recv) Name(...)` which is a named method, handled next.
-    if fn_pos == stripped.len() - stripped.trim_start().len() && parse_func_name(&stripped).is_some() {
+    if fn_pos == stripped.len() - stripped.trim_start().len()
+        && parse_func_name(&stripped).is_some()
+    {
         return None;
     }
 
@@ -610,8 +630,8 @@ fn detect_func_param_header(
     let mut brace_line = None;
     let mut brace_col = 0usize;
 
-    for idx in sel_line..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(sel_line) {
+        let stripped = strip_line(line);
         if let Some(pos) = find_body_open_brace(&stripped) {
             if idx == sel_line && col_byte > pos {
                 return None;
@@ -636,7 +656,10 @@ fn detect_func_param_header(
 fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usize, usize)> {
     let stripped_first = strip_line(lines[stmt_start]);
     let trimmed = stripped_first.trim();
-    let t = trimmed.strip_prefix('}').map(str::trim_start).unwrap_or(trimmed);
+    let t = trimmed
+        .strip_prefix('}')
+        .map(str::trim_start)
+        .unwrap_or(trimmed);
     let t = t.strip_prefix("else ").map(str::trim_start).unwrap_or(t);
     let is_control = starts_with_kw(t, "if") || starts_with_kw(t, "for");
     if !is_control {
@@ -646,8 +669,8 @@ fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usi
     let max_fwd = (stmt_start + 6).min(lines.len().saturating_sub(1));
     let mut parens = 0i32;
     let mut brackets = 0i32;
-    for idx in stmt_start..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(stmt_start) {
+        let stripped = strip_line(line);
         for (byte_idx, ch) in stripped.char_indices() {
             match ch {
                 '(' => parens += 1,
@@ -668,7 +691,10 @@ fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripp
         return true;
     }
     let trimmed = before.trim_start();
-    let t = trimmed.strip_prefix('}').map(str::trim_start).unwrap_or(trimmed);
+    let t = trimmed
+        .strip_prefix('}')
+        .map(str::trim_start)
+        .unwrap_or(trimmed);
     if starts_with_kw(t, "if")
         || starts_with_kw(t, "for")
         || starts_with_kw(t, "else")
@@ -677,31 +703,46 @@ fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripp
         return true;
     }
     // Inline anonymous `func(...) {` inside a call or assignment.
-    if before.ends_with(')') {
-        if let Some(open) = find_matching_open_paren(before.as_bytes(), before.len() - 1) {
-            let bp = before[..open].trim_end();
-            if bp.ends_with("func") {
-                return true;
-            }
+    if before.ends_with(')')
+        && let Some(open) = find_matching_open_paren(before.as_bytes(), before.len() - 1)
+    {
+        let bp = before[..open].trim_end();
+        if bp.ends_with("func") {
+            return true;
         }
     }
     fn_name_for_brace(lines, line_idx, brace_col).is_some()
 }
 
 // ---------------------------------------------------------------------------
-// Automatic `import "fmt"` insertion
+// Automatic `import "fmt"` inspection & insertion (including alias/dot/blank)
 // ---------------------------------------------------------------------------
 
-/// Plans a `TextEdit` to add `import "fmt"` if `"fmt"` is not already imported in this Go file.
-/// Returns `Some((edit, added_line_count))` or `None` if `"fmt"` is already imported or no `package` exists.
-pub fn plan_fmt_import_edit(
-    lines: &[&str],
-    code_starts: &[bool],
-    eol: &str,
-) -> Option<(TextEdit, u32)> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FmtImportKind {
+    Standard,
+    Aliased(String),
+    Dot,
+    Blank {
+        line: usize,
+        underscore_byte: usize,
+        quote_byte: usize,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct GoImportScan {
+    fmt_import: Option<FmtImportKind>,
+    package_line: Option<usize>,
+    last_single_import_line: Option<usize>,
+    first_group: Option<(usize, usize, String)>,
+}
+
+fn scan_go_imports(lines: &[&str], code_starts: &[bool]) -> GoImportScan {
+    let mut fmt_import: Option<FmtImportKind> = None;
     let mut package_line: Option<usize> = None;
     let mut last_single_import_line: Option<usize> = None;
-    let mut first_group: Option<(usize, usize, String)> = None; // (open_line, close_line, spec_indent)
+    let mut first_group: Option<(usize, usize, String)> = None;
     let mut in_group: Option<(usize, Option<String>)> = None;
 
     for (idx, line) in lines.iter().enumerate() {
@@ -729,8 +770,8 @@ pub fn plan_fmt_import_edit(
                     *spec_indent = Some(ws.to_owned());
                 }
             }
-            if is_fmt_import_spec(t) {
-                return None;
+            if let Some(kind) = parse_fmt_import_spec(line, &code, idx, 0) {
+                fmt_import = pick_stronger_fmt_import(fmt_import, kind);
             }
             continue;
         }
@@ -749,10 +790,10 @@ pub fn plan_fmt_import_edit(
         }) {
             if let Some(after_paren) = after_import.strip_prefix('(') {
                 if let Some(close_rel) = after_paren.find(')') {
-                    // Single-line grouped import: `import ( "os" )`
-                    let inside = after_paren[..close_rel].trim();
-                    if is_fmt_import_spec(inside) {
-                        return None;
+                    let spec_start = code.find('(').map_or(0, |p| p + 1);
+                    let spec_slice = &code[..spec_start + close_rel];
+                    if let Some(kind) = parse_fmt_import_spec(line, spec_slice, idx, spec_start) {
+                        fmt_import = pick_stronger_fmt_import(fmt_import, kind);
                     }
                     last_single_import_line = Some(idx);
                 } else {
@@ -761,14 +802,14 @@ pub fn plan_fmt_import_edit(
                 continue;
             }
 
-            if is_fmt_import_spec(after_import) {
-                return None;
+            let spec_start = code.find("import").map_or(0, |p| p + "import".len());
+            if let Some(kind) = parse_fmt_import_spec(line, &code, idx, spec_start) {
+                fmt_import = pick_stronger_fmt_import(fmt_import, kind);
             }
             last_single_import_line = Some(idx);
             continue;
         }
 
-        // Stop scanning once we reach declarations past package/imports.
         if package_line.is_some()
             && (starts_with_kw(t, "func")
                 || starts_with_kw(t, "type")
@@ -779,34 +820,161 @@ pub fn plan_fmt_import_edit(
         }
     }
 
+    GoImportScan {
+        fmt_import,
+        package_line,
+        last_single_import_line,
+        first_group,
+    }
+}
+
+fn pick_stronger_fmt_import(
+    existing: Option<FmtImportKind>,
+    candidate: FmtImportKind,
+) -> Option<FmtImportKind> {
+    let rank = |k: &FmtImportKind| match k {
+        FmtImportKind::Standard => 4,
+        FmtImportKind::Aliased(_) => 3,
+        FmtImportKind::Dot => 2,
+        FmtImportKind::Blank { .. } => 1,
+    };
+    match existing {
+        Some(prev) if rank(&prev) >= rank(&candidate) => Some(prev),
+        _ => Some(candidate),
+    }
+}
+
+/// Parses an import spec slice (`code[spec_offset..]`) to check if it imports `"fmt"` (or `` `fmt` ``),
+/// distinguishing standard `"fmt"`, alias `f "fmt"`, dot `. "fmt"`, and blank `_ "fmt"`.
+fn parse_fmt_import_spec(
+    raw_line: &str,
+    code: &str,
+    line_idx: usize,
+    spec_offset: usize,
+) -> Option<FmtImportKind> {
+    let slice = code.get(spec_offset..)?;
+    let trimmed = slice.trim().trim_end_matches(';').trim();
+    if trimmed == "\"fmt\"" || trimmed == "`fmt`" {
+        return Some(FmtImportKind::Standard);
+    }
+
+    let (alias, rest) = trimmed.split_once(char::is_whitespace)?;
+    let path = rest.trim();
+    if path != "\"fmt\"" && path != "`fmt`" {
+        return None;
+    }
+
+    match alias {
+        "fmt" => Some(FmtImportKind::Standard),
+        "." => Some(FmtImportKind::Dot),
+        "_" => {
+            // Locate exact byte positions of `_` and the opening quote on `raw_line`
+            // so we can upgrade `_ "fmt"` -> `"fmt"` cleanly without duplicating imports.
+            let raw_tail = raw_line.get(spec_offset..)?;
+            let rel_us = raw_tail.find('_')?;
+            let underscore_byte = spec_offset + rel_us;
+            let after_us = &raw_line[underscore_byte + 1..];
+            let rel_quote = after_us.find(['"', '`'])?;
+            let quote_byte = underscore_byte + 1 + rel_quote;
+            Some(FmtImportKind::Blank {
+                line: line_idx,
+                underscore_byte,
+                quote_byte,
+            })
+        }
+        other if !other.is_empty() && other.chars().all(is_ident_char) => {
+            Some(FmtImportKind::Aliased(other.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+/// Returns the active `Println(` call prefix to use/match in this Go file based on its `"fmt"` import:
+/// - `import f "fmt"` -> `"f.Println("`
+/// - `import . "fmt"` -> `"Println("`
+/// - otherwise -> `"fmt.Println("`
+pub fn detect_fmt_call_prefix(lines: &[&str], code_starts: &[bool]) -> String {
+    match scan_go_imports(lines, code_starts).fmt_import {
+        Some(FmtImportKind::Aliased(alias)) => format!("{alias}.Println("),
+        Some(FmtImportKind::Dot) => "Println(".to_owned(),
+        _ => "fmt.Println(".to_owned(),
+    }
+}
+
+/// Determines the Go `Println(` call prefix and plans a `TextEdit` for `import "fmt"` when needed:
+/// - Standard `import "fmt"` -> uses `fmt.Println(`, no edit.
+/// - Aliased `import f "fmt"` -> reuses `f.Println(`, no duplicate import.
+/// - Dot `import . "fmt"` -> uses `Println(`, no duplicate import.
+/// - Blank `import _ "fmt"` -> upgrades `_ "fmt"` to `"fmt"` in-place (preserving side effects, no duplicate import).
+/// - Missing `"fmt"` -> inserts `import "fmt"` in group / after single import / after `package`.
+pub fn plan_fmt_import_and_prefix(
+    lines: &[&str],
+    code_starts: &[bool],
+    eol: &str,
+) -> (String, Option<(TextEdit, u32)>) {
+    let scan = scan_go_imports(lines, code_starts);
+
+    match scan.fmt_import {
+        Some(FmtImportKind::Standard) => return ("fmt.Println(".to_owned(), None),
+        Some(FmtImportKind::Aliased(alias)) => return (format!("{alias}.Println("), None),
+        Some(FmtImportKind::Dot) => return ("Println(".to_owned(), None),
+        Some(FmtImportKind::Blank {
+            line,
+            underscore_byte,
+            quote_byte,
+        }) => {
+            let start = Position::new(line as u32, utf16_len(&lines[line][..underscore_byte]));
+            let end = Position::new(line as u32, utf16_len(&lines[line][..quote_byte]));
+            return (
+                "fmt.Println(".to_owned(),
+                Some((
+                    TextEdit {
+                        range: Range::new(start, end),
+                        text: String::new(),
+                    },
+                    0,
+                )),
+            );
+        }
+        None => {}
+    }
+
+    let prefix = "fmt.Println(".to_owned();
+
     // 1. Existing grouped `import ( ... )` block -> insert `"fmt"` right before closing `)`.
-    if let Some((_, close_line, spec_indent)) = first_group {
+    if let Some((_, close_line, spec_indent)) = scan.first_group {
         let pos = Position::new(close_line as u32, 0);
         let text = format!("{spec_indent}\"fmt\"{eol}");
-        return Some((
-            TextEdit {
-                range: Range::new(pos, pos),
-                text,
-            },
-            1,
-        ));
+        return (
+            prefix,
+            Some((
+                TextEdit {
+                    range: Range::new(pos, pos),
+                    text,
+                },
+                1,
+            )),
+        );
     }
 
     // 2. Existing single-line `import "..."` -> insert `import "fmt"` on the next line.
-    if let Some(imp_line) = last_single_import_line {
+    if let Some(imp_line) = scan.last_single_import_line {
         let pos = Position::new(imp_line as u32, utf16_len(lines[imp_line]));
         let text = format!("{eol}import \"fmt\"");
-        return Some((
-            TextEdit {
-                range: Range::new(pos, pos),
-                text,
-            },
-            1,
-        ));
+        return (
+            prefix,
+            Some((
+                TextEdit {
+                    range: Range::new(pos, pos),
+                    text,
+                },
+                1,
+            )),
+        );
     }
 
     // 3. Only `package <name>` -> insert blank line + `import "fmt"` right after `package` line.
-    if let Some(pkg_line) = package_line {
+    if let Some(pkg_line) = scan.package_line {
         let pos = Position::new(pkg_line as u32, utf16_len(lines[pkg_line]));
         let next_is_blank = lines.get(pkg_line + 1).is_some_and(|l| l.trim().is_empty());
         let (text, added) = if next_is_blank {
@@ -814,31 +982,19 @@ pub fn plan_fmt_import_edit(
         } else {
             (format!("{eol}{eol}import \"fmt\"{eol}"), 3)
         };
-        return Some((
-            TextEdit {
-                range: Range::new(pos, pos),
-                text,
-            },
-            added,
-        ));
+        return (
+            prefix,
+            Some((
+                TextEdit {
+                    range: Range::new(pos, pos),
+                    text,
+                },
+                added,
+            )),
+        );
     }
 
-    None
-}
-
-fn is_fmt_import_spec(spec: &str) -> bool {
-    let s = spec.trim().trim_end_matches(';').trim();
-    if s == "\"fmt\"" || s == "`fmt`" {
-        return true;
-    }
-    // Check `fmt "fmt"` or `. "fmt"` (ignore blank import `_ "fmt"` which doesn't bind `fmt`).
-    if let Some((alias, path)) = s.split_once(char::is_whitespace) {
-        let path = path.trim();
-        if (path == "\"fmt\"" || path == "`fmt`") && alias == "fmt" {
-            return true;
-        }
-    }
-    false
+    (prefix, None)
 }
 
 /// Strips `//` and same-line `/* ... */` comments while keeping string literals intact.

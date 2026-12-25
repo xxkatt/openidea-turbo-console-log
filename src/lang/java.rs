@@ -301,9 +301,7 @@ fn find_assignment_eq(s: &str) -> Option<usize> {
             b'=' if paren == 0 && angle == 0 => {
                 let prev = i.checked_sub(1).and_then(|p| bytes.get(p).copied());
                 let next = bytes.get(i + 1).copied();
-                if next != Some(b'=')
-                    && !matches!(prev, Some(b'!' | b'<' | b'>' | b'='))
-                {
+                if next != Some(b'=') && !matches!(prev, Some(b'!' | b'<' | b'>' | b'=')) {
                     return Some(i);
                 }
             }
@@ -393,7 +391,8 @@ pub fn resolve_placement(
 
     // 5. Enclosing method & statement start.
     let scope = enclosing_fn(lines, code_starts, sel_line);
-    let stmt_start = cstyle::find_statement_start(lines, code_starts, sel_line, strip_line, is_stmt_brace_line);
+    let stmt_start =
+        cstyle::find_statement_start(lines, code_starts, sel_line, strip_line, is_stmt_brace_line);
     let stmt_indent = leading_whitespace(lines[stmt_start]).to_owned();
     let start_stripped = strip_line(lines[stmt_start]);
     let trimmed_start = start_stripped.trim();
@@ -432,7 +431,13 @@ pub fn resolve_placement(
     }
 
     // 10. Normal or multi-line statement.
-    let end_line = cstyle::find_statement_end(lines, code_starts, stmt_start, strip_line, continues_next_line);
+    let end_line = cstyle::find_statement_end(
+        lines,
+        code_starts,
+        stmt_start,
+        strip_line,
+        continues_next_line,
+    );
     Some((InsertAnchor::AfterLine(end_line), stmt_indent, scope))
 }
 
@@ -532,7 +537,17 @@ fn parse_method_name(header: &str) -> Option<String> {
     if prefix.split_whitespace().any(|tok| {
         matches!(
             tok,
-            "class" | "interface" | "enum" | "record" | "new" | "if" | "for" | "while" | "switch" | "catch" | "return"
+            "class"
+                | "interface"
+                | "enum"
+                | "record"
+                | "new"
+                | "if"
+                | "for"
+                | "while"
+                | "switch"
+                | "catch"
+                | "return"
         )
     }) {
         return None;
@@ -561,7 +576,7 @@ fn strip_throws_clause(h: &str) -> &str {
             b'(' => paren -= 1,
             _ => {}
         }
-        if paren == 0 && h[i..].starts_with("throws") {
+        if paren == 0 && bytes[i..].starts_with(b"throws") {
             let before_ok = i == 0 || !h[..i].chars().next_back().is_some_and(is_ident_char);
             let after = &h[i + "throws".len()..];
             let after_ok = after.is_empty() || !after.chars().next().is_some_and(is_ident_char);
@@ -582,8 +597,8 @@ fn detect_method_param_header(
     let mut brace_line = None;
     let mut brace_col = 0usize;
 
-    for idx in sel_line..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(sel_line) {
+        let stripped = strip_line(line);
         if let Some(pos) = find_body_open_brace(&stripped) {
             if idx == sel_line && col_byte > pos {
                 return None;
@@ -636,8 +651,8 @@ fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usi
 
     let max_fwd = (stmt_start + 6).min(lines.len().saturating_sub(1));
     let mut parens = 0i32;
-    for idx in stmt_start..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(stmt_start) {
+        let stripped = strip_line(line);
         for (byte_idx, ch) in stripped.char_indices() {
             match ch {
                 '(' => parens += 1,
@@ -653,7 +668,8 @@ fn detect_control_block_header(lines: &[&str], stmt_start: usize) -> Option<(usi
 
 fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripped: &str) -> bool {
     let before = stripped[..brace_col].trim_end();
-    if before.is_empty() || before.ends_with(';') || before.ends_with('{') || before.ends_with("->") {
+    if before.is_empty() || before.ends_with(';') || before.ends_with('{') || before.ends_with("->")
+    {
         return true;
     }
     if before.ends_with(['(', '[', '=', ',']) {
@@ -666,15 +682,15 @@ fn is_code_block_brace(lines: &[&str], line_idx: usize, brace_col: usize, stripp
     {
         return true;
     }
-    if before.ends_with(')') {
-        if let Some(open) = find_matching_open_paren(before.as_bytes(), before.len() - 1) {
-            let bp = before[..open].trim_end();
-            if ["if", "for", "while", "catch", "try", "synchronized"]
-                .iter()
-                .any(|kw| matches_trailing_kw(bp, kw))
-            {
-                return true;
-            }
+    if before.ends_with(')')
+        && let Some(open) = find_matching_open_paren(before.as_bytes(), before.len() - 1)
+    {
+        let bp = before[..open].trim_end();
+        if ["if", "for", "while", "catch", "try", "synchronized"]
+            .iter()
+            .any(|kw| matches_trailing_kw(bp, kw))
+        {
+            return true;
         }
     }
     fn_name_for_brace(lines, line_idx, brace_col).is_some()
@@ -713,12 +729,11 @@ fn is_cursor_in_expression_lambda(lines: &[&str], sel_line: usize, col_byte: usi
     let col = col_byte.min(bytes.len());
 
     // 1. Cursor in params before expression `->`
-    if let Some((arrow_line, arrow_col)) = find_lambda_arrow_forward(lines, sel_line, col) {
-        if find_brace_after_lambda_arrow(lines, arrow_line, arrow_col).is_none()
-            && cursor_is_in_lambda_params(lines, sel_line, col, arrow_line, arrow_col)
-        {
-            return true;
-        }
+    if let Some((arrow_line, arrow_col)) = find_lambda_arrow_forward(lines, sel_line, col)
+        && find_brace_after_lambda_arrow(lines, arrow_line, arrow_col).is_none()
+        && cursor_is_in_lambda_params(lines, sel_line, col, arrow_line, arrow_col)
+    {
+        return true;
     }
 
     // 2. Cursor after expression `->` on same line
@@ -751,11 +766,19 @@ fn is_cursor_in_expression_lambda(lines: &[&str], sel_line: usize, col_byte: usi
     false
 }
 
-fn find_lambda_arrow_forward(lines: &[&str], sel_line: usize, col_byte: usize) -> Option<(usize, usize)> {
+fn find_lambda_arrow_forward(
+    lines: &[&str],
+    sel_line: usize,
+    col_byte: usize,
+) -> Option<(usize, usize)> {
     let max_fwd = (sel_line + 3).min(lines.len().saturating_sub(1));
-    for idx in sel_line..=max_fwd {
-        let stripped = strip_line(lines[idx]);
-        let start = if idx == sel_line { col_byte.min(stripped.len()) } else { 0 };
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(sel_line) {
+        let stripped = strip_line(line);
+        let start = if idx == sel_line {
+            col_byte.min(stripped.len())
+        } else {
+            0
+        };
         let bytes = stripped.as_bytes();
         let mut i = start;
         while i + 1 < bytes.len() {
@@ -777,8 +800,8 @@ fn find_brace_after_lambda_arrow(
     arrow_col: usize,
 ) -> Option<(usize, usize)> {
     let max_fwd = (arrow_line + 2).min(lines.len().saturating_sub(1));
-    for idx in arrow_line..=max_fwd {
-        let stripped = strip_line(lines[idx]);
+    for (idx, line) in lines.iter().enumerate().take(max_fwd + 1).skip(arrow_line) {
+        let stripped = strip_line(line);
         let start = if idx == arrow_line {
             (arrow_col + 2).min(stripped.len())
         } else {
@@ -809,10 +832,11 @@ fn cursor_is_in_lambda_params(
     }
     let stripped = strip_line(lines[sel_line]);
     let before_arrow = stripped[..arrow_col].trim_end();
-    if before_arrow.ends_with(')') {
-        if let Some(open) = find_matching_open_paren(before_arrow.as_bytes(), before_arrow.len() - 1) {
-            return col_byte > open && col_byte <= arrow_col;
-        }
+    if before_arrow.ends_with(')')
+        && let Some(open) =
+            find_matching_open_paren(before_arrow.as_bytes(), before_arrow.len() - 1)
+    {
+        return col_byte > open && col_byte <= arrow_col;
     }
     let param_start = before_arrow
         .char_indices()
@@ -823,7 +847,8 @@ fn cursor_is_in_lambda_params(
     if let Some(ps) = param_start {
         // Ensure it's not a switch `case X ->`
         let before_param = before_arrow[..ps].trim_end();
-        if matches_trailing_kw(before_param, "case") || matches_trailing_kw(before_arrow, "default") {
+        if matches_trailing_kw(before_param, "case") || matches_trailing_kw(before_arrow, "default")
+        {
             return false;
         }
         return col_byte >= ps && col_byte <= before_arrow.len();
